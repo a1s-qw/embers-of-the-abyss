@@ -20,8 +20,8 @@
   --rarity-set: hsl(142, 82%, 56%);
   --rarity-legendary: hsl(26, 96%, 58%);
   --rarity-runeword: hsl(32, 95%, 64%);
-  --font-title: 'Cinzel', 'Noto Serif SC', serif;
-  --font-body: 'Noto Serif SC', serif;
+  --font-title: 'Cinzel', 'Noto Serif SC', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', serif;
+  --font-body: 'Noto Serif SC', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', serif;
   --font-mono: 'JetBrains Mono', monospace;
 }
 
@@ -761,51 +761,3 @@ a {
   overscroll-behavior: contain;
 }
 .tree-inspector > *, .inv-layout > .stone-box > * { flex-shrink: 0; }
-
-.hud-top-right.in-town .quick-menu-bar {
-  position: fixed;
-  right: 14px;
-  top: 12px;
-  max-width: min(30vw, 360px);
-}
-.hud-top-right.in-town .minimap-box { margin-top: 72px; }
-.compact-map { display: none; }
-@media (max-height: 820px), (max-width: 1240px) {
-  .hud-top-right.in-town .minimap-box:not(.expanded) { display: none; }
-  .compact-map { display: block; }
-  .hud-top-right.in-town .minimap-box { margin-top: 100px; }
-  .hud-top-right.in-town .menu-btn { padding: 4px 6px; }
-
-}
-.floating-item {
-  position: fixed;
-  z-index: 20;
-  pointer-events: none;
-  width: min(320px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
-  overflow-y: auto;
-}
-.tooltip-card {
-  overflow-wrap: anywhere;
-  flex-shrink: 0;
-  background: rgba(11, 9, 14, 0.98);
-  border: 1px solid var(--bronze-mid);
-  padding: 12px 14px;
-  font-size: 0.81rem;
-  line-height: 1.48;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.92);
-}
-
-.tooltip-header {
-  border-bottom: 1px solid var(--stone-700);
-  padding-bottom: 6px;
-  margin-bottom: 7px;
-  font-weight: 700;
-}
-
-.stat-pos {
-  color: #52f285;
-}
-.stat-neg {
-  color: #ff5e5e;
-}

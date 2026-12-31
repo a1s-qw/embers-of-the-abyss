@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { BAG_CAPACITY, STASH_CAPACITY, sortBag } from '../engine/adventure';
 import { CURRENCY_DEFS, evaluateRuneword } from '../data/affixesAndLoot';
 import { CLASS_META } from '../data/skillsData';
 import { soundEngine } from '../engine/audio';
@@ -39,6 +40,20 @@ export const InventoryModal: React.FC<Props> = ({
   const [selectedItem, setSelectedItem] = useState<{ item: EquipmentItem; fromEquip?: EquipSlot } | null>(null);
   const [pendingSocket, setPendingSocket] = useState<{ index: number; sock: SocketContent } | null>(null);
   const stats = computeCharacterStats(char, difficulty);
+  const [bagTab,setBagTab] = useState('全部');
+  const [query,setQuery] = useState('');
+  const [notice,setNotice] = useState('');
+  const bag = char.inventory.filter(it => {
+    const match = bagTab === '全部' || (bagTab==='锁定' && it.locked) || (bagTab==='有孔' && it.maxSockets>0)
+      || (bagTab==='地图石' && it.isMapStone) || (bagTab==='珍品' && ['legendary','set','runeword'].includes(it.rarity));
+    return match && (it.name+' '+it.baseName).toLowerCase().includes(query.trim().toLowerCase());
+  });
+  const filtered = query.trim() !== '' || bagTab !== '全部';
+  const organize = () => {
+    onMutateAccount(prev => ({...prev,characters:prev.characters.map(c=>c.id===char.id ?
+      {...c,inventory:sortBag(c.inventory)} : c)}));
+    setNotice('已按锁定、品质、物品等级与部位排列');
+  };
 
   const allocateAttr = (attr: 'str' | 'dex' | 'int', amount: number) => {
     const actual = Math.min(amount, char.statPoints);
@@ -64,7 +79,8 @@ export const InventoryModal: React.FC<Props> = ({
       onOpenAtlasMap?.(item);
       return;
     }
-    if (char.level < item.reqLvl) return;
+    if (char.level < item.reqLvl) {setNotice('需要角色等级 '+item.reqLvl);return;}
+    setNotice('');
     soundEngine.playCoin();
     onMutateAccount((prev) => ({
       ...prev,
@@ -86,7 +102,8 @@ export const InventoryModal: React.FC<Props> = ({
 
   const unequipSlot = (slot: EquipSlot) => {
     const eq = char.equipment[slot];
-    if (!eq || char.inventory.length >= 40) return;
+    if (!eq) return;
+    if (char.inventory.length >= BAG_CAPACITY) {setNotice('装备行囊已满，请先腾出一格再卸下。');return;}
     soundEngine.playCoin();
     onMutateAccount((prev) => ({
       ...prev,
@@ -142,13 +159,15 @@ export const InventoryModal: React.FC<Props> = ({
   };
 
   const batchSalvage = (maxRarity: 'magic' | 'rare') => {
+    if (filtered || pendingSocket) return;
+    if (maxRarity === 'rare' && !window.confirm('分解所有未保护的白、蓝、黄装？此操作不可撤销。')) return;
     let dustTotal = 0;
     onMutateAccount((prev) => {
       const nextChars = prev.characters.map((c) => {
         if (c.id !== char.id) return c;
         const kept: EquipmentItem[] = [];
         for (const itm of c.inventory) {
-          const isGreySocketBase = itm.rarity === 'common' && itm.maxSockets >= 2;
+          const isGreySocketBase = itm.maxSockets >= 2;
           const canSalvage =
             !itm.locked &&
             !itm.isMapStone &&
@@ -321,17 +340,30 @@ export const InventoryModal: React.FC<Props> = ({
             {/* CENTER COLUMN: 40-Slot Backpack + Runes/Gems Socketables + Currencies */}
             <div className="stone-box" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                <h3 style={{ margin: 0 }}>战利品行囊 ({char.inventory.length}/40)</h3>
+            <h3 style={{ margin:0 }}>装备行囊 ({char.inventory.length}/{BAG_CAPACITY})</h3>
+            <button className="menu-btn" onClick={organize}>一键整理</button>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <button className="rpg-btn" style={{ padding: '4px 9px', fontSize: '0.75rem' }} onClick={() => batchSalvage('magic')}>
+                  <button disabled={filtered || !!pendingSocket} className="rpg-btn" style={{ padding: '4px 9px', fontSize: '0.75rem' }} onClick={() => batchSalvage('magic')}>
                     批量分解白/蓝装 (保留多孔底材和镶嵌装)
                   </button>
-                  <button className="rpg-btn" style={{ padding: '4px 9px', fontSize: '0.75rem' }} onClick={() => batchSalvage('rare')}>
+                  <button disabled={filtered || !!pendingSocket} className="rpg-btn" style={{ padding: '4px 9px', fontSize: '0.75rem' }} onClick={() => batchSalvage('rare')}>
                     批量分解含黄装
                   </button>
                 </div>
               </div>
 
+          <div className="bag-controls">
+            <label>查找 <input value={query} placeholder="装备名称" onChange={e=>setQuery(e.target.value)} /></label>
+            <select aria-label="筛选装备" value={bagTab} onChange={e=>setBagTab(e.target.value)}>
+              {['全部','珍品','有孔','锁定','地图石'].map(t=><option key={t}>{t}</option>)}
+            </select>
+            {filtered && <button className="menu-btn" onClick={()=>{setQuery('');setBagTab('全部');}}>清除</button>}
+          </div>
+          <div className="bag-info" role="status">
+            {filtered ? '筛选中 · 找到 '+bag.length+' 件 · 已暂停批量分解' : '剩余 '+Math.max(0,BAG_CAPACITY-char.inventory.length)+' 格 · 符文袋独立计数 · 共享仓库 '+account.sharedStash.length+'/'+STASH_CAPACITY}
+            {notice && <div>{notice}</div>}
+            {char.trainingStep === 4 && <div>守望者 · 双击手套即可穿戴</div>}
+          </div>
               {pendingSocket && (
                 <div style={{ background: 'rgba(255, 160, 50, 0.16)', border: '1px solid #ffa33b', padding: '6px 10px', fontSize: '0.8rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span>★ 请点击左侧穿戴或下方背包中带空凹槽的装备，将【{pendingSocket.sock.name}】镶嵌进去！</span>
@@ -342,8 +374,8 @@ export const InventoryModal: React.FC<Props> = ({
               )}
 
               <div className="bag-grid">
-                {Array.from({ length: 40 }).map((_, idx) => {
-                  const itm = char.inventory[idx];
+                {Array.from({ length: filtered ? bag.length : Math.max(BAG_CAPACITY,bag.length) }).map((_, idx) => {
+                  const itm = bag[idx];
                   return (
                     <div
                       key={itm?.uid ?? `empty_${idx}`}
@@ -354,7 +386,7 @@ export const InventoryModal: React.FC<Props> = ({
                         if (pendingSocket) insertSocketIntoItem(itm);
                         else setSelectedItem({ item: itm });
                       }}
-                      onDoubleClick={() => itm && equipFromBag(itm)}
+                      onDoubleClick={() => itm && !pendingSocket && equipFromBag(itm)}
                     >
                       {itm && (
                         <>

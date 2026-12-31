@@ -14,7 +14,10 @@ const distDir = path.join(__dirname, 'dist');
 app.use(
   express.static(distDir, {
     maxAge: '1h',
-    etag: true
+    etag: true,
+    setHeaders(res, file) {
+      if (path.basename(file) === 'index.html') res.setHeader('Cache-Control', 'no-cache');
+    }
   })
 );
 
@@ -23,6 +26,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('*', (_req, res) => {
+  res.set('Cache-Control', 'no-cache');
   res.sendFile(path.join(distDir, 'index.html'));
 });
 
