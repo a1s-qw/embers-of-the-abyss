@@ -239,6 +239,11 @@ export const App: React.FC = () => {
     ensureHistoryGuard(window.history.state);
     setScreen('play');
     loadMapIntoRuntime(generateTownMap(charToPlay.highestDifficulty), charToPlay);
+    if (charToPlay.trainingStep === undefined && runtimeRef.current?.training.step === 0) {
+      // Remember the first step even when the player leaves before moving.
+      mutateAccount(prev => ({...prev, characters: prev.characters.map(c=>
+        c.id === charToPlay.id ? {...c, trainingStep:0} : c)}));
+    }
   };
 
   // Main 60FPS Game Loop & Input Bindings

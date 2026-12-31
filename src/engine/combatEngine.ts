@@ -3797,14 +3797,24 @@ export class DungeonCombatRuntime {
       const d = Math.hypot(p.x - this.playerX, p.y - this.playerY);
       if (this.map.isTown || (d < 180 && this.map.visibility[Math.floor(p.y / TILE_SIZE)]?.[Math.floor(p.x / TILE_SIZE)] === 2)) {
         ctx.font = '700 12px "Noto Serif SC", serif';
-        const w = ctx.measureText(p.label).width + 16;
+        // Distant nameplates should not collide with corner menus. The survey keeps full names.
+        const view = this.renderedView;
+        const compact = this.map.isTown && d > 200 && p.kind.startsWith('npc_');
+        const label = compact ? p.label.split(/[·（ &(]/)[0] : p.label;
+        const w = ctx.measureText(label).width + 16;
+        if (compact && view) {
+          const x = p.x-view.left, y = p.y-view.top-34;
+          const menuBottom = view.width <= 1100 || view.height <= 760 ? 155 : 325;
+          if ((x+w/2 > view.width-315 && y < menuBottom) ||
+              (x-w/2 < 268 && y < 210) || (x-w/2 < 325 && y > view.height-245)) continue;
+        }
         this.labels.push({ id: p.id, left: p.x - w / 2, top: p.y - 44, width: w, height: 20, loot: false });
         ctx.fillStyle = 'rgba(10, 8, 14, 0.82)';
         ctx.fillRect(p.x - w / 2, p.y - 44, w, 20);
         ctx.strokeStyle = 'rgba(212, 175, 105, 0.55)';
         ctx.strokeRect(p.x - w / 2, p.y - 44, w, 20);
         ctx.fillStyle = '#f5deb3';
-        ctx.fillText(p.label, p.x, p.y - 30);
+        ctx.fillText(label, p.x, p.y - 30);
       }
     }
 
