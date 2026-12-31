@@ -494,7 +494,7 @@ export const RUNEWORDS: RunewordDef[] = [
   { id: 'rw_fortitude', name: '刚毅 (Fortitude)', allowedSlots: ['armor', 'mainHand'], runes: [1, 12, 14, 23], bonuses: { incPhys: 180, incArmor: 160, incHp: 28, allRes: 30, maxAllRes: 4 }, lore: '铸就如山岳般不可撼动的恐怖攻防。' },
   { id: 'rw_coh', name: '荣耀之链 (Chains of Honor)', allowedSlots: ['armor'], runes: [14, 22, 23, 17], bonuses: { allSkills: 2, allRes: 65, lifeSteal: 8, bossDmg: 65, magicFind: 50 }, lore: '完美无瑕的全职业地狱攻坚圣铠。' },
   { id: 'rw_faith', name: '信心 (Faith)', allowedSlots: ['mainHand'], runes: [22, 23, 20, 2], bonuses: { allSkills: 2, projCount: 2, atkSpeed: 45, critChance: 16, allRes: 25 }, lore: '狂热光环笼罩的终极游侠神弓。' },
-  { id: 'rw_enigma', name: '虚空谜团 (Enigma)', allowedSlots: ['armor'], runes: [23, 6, 24], bonuses: { allSkills: 3, moveSpeed: 45, incHp: 25, magicFind: 95, cdr: 25 }, lore: '终局至宝！集超凡机动、全技能+3与极高寻宝率于一身。' },
+  { id: 'rw_enigma', name: '虚空谜团 (Enigma)', allowedSlots: ['armor'], runes: [23, 6, 24], bonuses: { allSkills: 3, moveSpeed: 45, incHp: 25, magicFind: 95, cdr: 25 }, lore: '装备时可在技能书中装配相位闪现（跨职业）。集超凡机动、全技能+3与极高寻宝率于一身。' },
   { id: 'rw_infinity', name: '无限裂隙 (Infinity)', allowedSlots: ['mainHand'], runes: [23, 21, 23, 22], bonuses: { incElemental: 160, elePen: 45, moveSpeed: 30, critMult: 75, cocNova: 35 }, lore: '自带信念破抗光环，瓦解世间一切元素免疫！' },
   { id: 'rw_botd', name: '死亡呼吸 (Breath of the Dying)', allowedSlots: ['mainHand'], runes: [15, 1, 21, 2, 23, 24], bonuses: { incAllDmg: 220, atkSpeed: 55, lifeSteal: 12, manaSteal: 6, allStats: 35, corpseExplode: 30 }, lore: '六孔终极神兵，每一次挥击都伴随毁灭毒新星与尸爆！' }
 ];
@@ -556,7 +556,7 @@ export const ITEM_SETS: ItemSetDef[] = [
       { slot: 'offHand', name: '叹息之圣堂塔盾', baseIdx: 19 },
       { slot: 'armor', name: '叹息之不破板甲', baseIdx: 29 },
       { slot: 'helm', name: '叹息之铁面战盔', baseIdx: 24 },
-      { slot: 'belt', name: '叹息之磐石重带', baseIdx: 30 }
+      { slot: 'belt', name: '叹息之磐石重带', baseIdx: 31 }
     ]
   },
   {
@@ -571,7 +571,7 @@ export const ITEM_SETS: ItemSetDef[] = [
       { slot: 'mainHand', name: '塔拉夏之涡流水晶', baseIdx: 16 },
       { slot: 'helm', name: '塔拉夏之赫拉迪姆冠', baseIdx: 25 },
       { slot: 'armor', name: '塔拉夏之守护漆甲', baseIdx: 28 },
-      { slot: 'amulet', name: '塔拉夏之判决徽记', baseIdx: 36 }
+      { slot: 'amulet', name: '塔拉夏之判决徽记', baseIdx: 37 }
     ]
   },
   {
@@ -585,8 +585,8 @@ export const ITEM_SETS: ItemSetDef[] = [
     pieces: [
       { slot: 'mainHand', name: '织命者之引雷杖', baseIdx: 15 },
       { slot: 'offHand', name: '织命者之磁暴法球', baseIdx: 20 },
-      { slot: 'gloves', name: '织命者之超导手套', baseIdx: 32 },
-      { slot: 'ringLeft', name: '织命者之电弧指环', baseIdx: 37 }
+      { slot: 'gloves', name: '织命者之超导手套', baseIdx: 33 },
+      { slot: 'ringLeft', name: '织命者之电弧指环', baseIdx: 38 }
     ]
   },
   {
@@ -630,7 +630,7 @@ export const ITEM_SETS: ItemSetDef[] = [
     pieces: [
       { slot: 'mainHand', name: '万瘟之主毒牙匕', baseIdx: 8 },
       { slot: 'offHand', name: '万瘟之主毒囊袋', baseIdx: 23 },
-      { slot: 'gloves', name: '万瘟之主腐蚀手', baseIdx: 32 },
+      { slot: 'gloves', name: '万瘟之主腐蚀手', baseIdx: 33 },
       { slot: 'belt', name: '万瘟之主炼金带', baseIdx: 31 }
     ]
   },
@@ -645,8 +645,8 @@ export const ITEM_SETS: ItemSetDef[] = [
     pieces: [
       { slot: 'mainHand', name: '天穹之穿云巨弩', baseIdx: 13 },
       { slot: 'offHand', name: '天穹之无尽箭袋', baseIdx: 23 },
-      { slot: 'amulet', name: '天穹之鹰眼徽章', baseIdx: 36 },
-      { slot: 'ringRight', name: '天穹之疾风指环', baseIdx: 37 }
+      { slot: 'amulet', name: '天穹之鹰眼徽章', baseIdx: 37 },
+      { slot: 'ringRight', name: '天穹之疾风指环', baseIdx: 38 }
     ]
   },
   {
@@ -658,9 +658,9 @@ export const ITEM_SETS: ItemSetDef[] = [
     bonus4: { magicFind: 120, runeFind: 55, moveSpeed: 30, incAllDmg: 60 },
     pieces: [
       { slot: 'helm', name: '贪婪君王之金冠', baseIdx: 25 },
-      { slot: 'boots', name: '贪婪君王之踏金靴', baseIdx: 34 },
-      { slot: 'belt', name: '贪婪君王之藏宝带', baseIdx: 30 },
-      { slot: 'amulet', name: '贪婪君王之幸运符', baseIdx: 36 }
+      { slot: 'boots', name: '贪婪君王之踏金靴', baseIdx: 35 },
+      { slot: 'belt', name: '贪婪君王之藏宝带', baseIdx: 31 },
+      { slot: 'amulet', name: '贪婪君王之幸运符', baseIdx: 37 }
     ]
   },
   {
@@ -671,9 +671,9 @@ export const ITEM_SETS: ItemSetDef[] = [
     bonus4Desc: '全技能 +2，全局所有伤害 +85%，最大生命 +25%，冷却缩减 +20%',
     bonus4: { allSkills: 2, incAllDmg: 85, incHp: 25, cdr: 20 },
     pieces: [
-      { slot: 'ringLeft', name: '深渊行者之左戒', baseIdx: 37 },
-      { slot: 'ringRight', name: '深渊行者之右戒', baseIdx: 37 },
-      { slot: 'amulet', name: '深渊行者之核心', baseIdx: 36 },
+      { slot: 'ringLeft', name: '深渊行者之左戒', baseIdx: 38 },
+      { slot: 'ringRight', name: '深渊行者之右戒', baseIdx: 38 },
+      { slot: 'amulet', name: '深渊行者之核心', baseIdx: 37 },
       { slot: 'belt', name: '深渊行者之束带', baseIdx: 31 }
     ]
   },
@@ -819,7 +819,7 @@ export function determineAffixTier(iLvl: number): number {
   let chosen = maxBestTier;
   if (maxBestTier === 0 && roll > 0.18) chosen = 1; // T0 is special 18% chance even at iLvl 88+
   if (roll > 0.55) chosen = Math.min(7, chosen + 1);
-  if (roll > 0.85) chosen = Math.min(7, chosen + 2);
+  if (roll > 0.85) chosen = Math.min(7, chosen + 1);
   return chosen;
 }
 
@@ -896,9 +896,14 @@ const RARE_NAME_SUFFIX = ['裁决', '哀歌', '誓约', '壁垒', '锋芒', '狂
 
 export function evaluateRuneword(item: EquipmentItem): EquipmentItem {
   // Runewords ONLY activate in non-magic/rare/set/unique base items (i.e. 'common' or already 'runeword') when ALL sockets are filled with runes!
-  if (item.rarity !== 'common' && item.rarity !== 'runeword') return item;
-
-  if (item.maxSockets >= 2 && item.sockets.length === item.maxSockets && item.sockets.every((s) => s && s.kind === 'rune')) {
+  if (item.rarity !== 'common' && item.rarity !== 'runeword') {
+    if (!item.runewordId && !item.runewordWord) return item;
+    return { ...item, runewordId: undefined, runewordWord: undefined,
+      affixes: item.affixes.filter(a => !a.affixId.startsWith('rw_')) };
+  }
+  if (item.maxSockets >= 2 && item.sockets.length === item.maxSockets &&
+      Array.from(item.sockets).every(s => s?.kind === 'rune' && s.runeNumber &&
+        ALL_RUNES[s.runeNumber - 1]?.id === s.id)) {
     const seq = item.sockets.map((s) => s!.runeNumber!);
     const matched = RUNEWORDS.find(
       (rw) =>
@@ -952,12 +957,14 @@ export function generateEquipment(opts: {
   forceRarity?: ItemRarity;
   forceSlot?: EquipSlot;
   pityBoost?: boolean;
+  forceBaseId?: string;
 }): EquipmentItem {
-  const { iLvl, classId, magicFind, forceSlot, pityBoost } = opts;
+  const { classId, magicFind, forceSlot, pityBoost } = opts;
+  const iLvl = Math.max(1, Math.min(100, Math.floor(opts.iLvl)));
 
   // 75/25 Smart Loot base selection!
   const smartMatch = Math.random() < 0.75;
-  let eligibleBases = ITEM_BASES.filter((b) => b.minILvl <= Math.max(1, iLvl + 3));
+  let eligibleBases = ITEM_BASES.filter((b) => b.minILvl <= iLvl);
   if (forceSlot) {
     const slotMatch = forceSlot === 'ringRight' ? 'ringLeft' : forceSlot;
     eligibleBases = eligibleBases.filter((b) => b.slot === slotMatch);
@@ -966,10 +973,11 @@ export function generateEquipment(opts: {
     if (classFiltered.length > 0) eligibleBases = classFiltered;
   }
 
-  // Prefer higher tier bases near current iLvl
-  eligibleBases.sort((a, b) => b.minILvl - a.minILvl);
-  const topPool = eligibleBases.slice(0, Math.min(eligibleBases.length, 8));
-  const base = topPool[Math.floor(Math.random() * topPool.length)] ?? ITEM_BASES[0];
+  // Weight higher bases within each slot without removing jewelry from the drop pool.
+  const slots = [...new Set(eligibleBases.map(b => b.slot))];
+  const slot = slots[Math.floor(Math.random() * slots.length)];
+  const pool = eligibleBases.filter(b => b.slot === slot).sort((a, b) => b.minILvl - a.minILvl);
+  const base = pool.find(b => b.id === opts.forceBaseId) ?? pool[Math.floor(Math.random() ** 2 * pool.length)];
 
   const actualSlot: EquipSlot =
     forceSlot ?? (base.slot === 'ringLeft' && Math.random() < 0.5 ? 'ringRight' : base.slot);
@@ -980,9 +988,10 @@ export function generateEquipment(opts: {
   if (!opts.forceRarity) {
     const r = Math.random();
     const legChance = Math.min(0.22, (0.014 + iLvl * 0.00035) * mfMult + (pityBoost ? 0.25 : 0));
-    const setChance = Math.min(0.25, (0.018 + iLvl * 0.0004) * mfMult);
+    const setChance = iLvl < 12 ? 0 : Math.min(0.25, (0.018 + iLvl * 0.0004) * mfMult);
     const rareChance = Math.min(0.55, 0.17 * mfMult);
-    const magicChance = 0.42;
+    // Keep a chance to find socket bases even with high magic find.
+    const magicChance = Math.min(0.42, Math.max(0, 0.94 - legChance - setChance - rareChance));
 
     if (r < legChance) rarity = 'legendary';
     else if (r < legChance + setChance && iLvl >= 12) rarity = 'set';
@@ -1013,13 +1022,17 @@ export function generateEquipment(opts: {
   const reqLvl = Math.max(1, Math.min(100, Math.floor(iLvl * 0.82)));
 
   // Handle Set Item
+  const matchesSlot = (slot: EquipSlot) => !forceSlot || slot === forceSlot ||
+    (forceSlot.startsWith('ring') && slot.startsWith('ring'));
+  const sets = ITEM_SETS.filter(s => s.pieces.some(p => matchesSlot(p.slot)));
+  if (rarity === 'set' && (!sets.length || iLvl < 12)) rarity = 'rare';
   if (rarity === 'set') {
-    const matchingSets = ITEM_SETS.filter((s) => !smartMatch || !s.classAffinity || s.classAffinity === classId);
-    const chosenSet = (matchingSets.length > 0 ? matchingSets : ITEM_SETS)[
-      Math.floor(Math.random() * (matchingSets.length > 0 ? matchingSets.length : ITEM_SETS.length))
-    ];
-    const piece = chosenSet.pieces[Math.floor(Math.random() * chosenSet.pieces.length)];
-    const pBase = ITEM_BASES[piece.baseIdx % ITEM_BASES.length];
+    const matchingSets = sets.filter(s => !smartMatch || !s.classAffinity || s.classAffinity === classId);
+    const candidates = matchingSets.length ? matchingSets : sets;
+    const chosenSet = candidates[Math.floor(Math.random() * candidates.length)];
+    const pieces = chosenSet.pieces.filter(p => matchesSlot(p.slot));
+    const piece = pieces[Math.floor(Math.random() * pieces.length)];
+    const pBase = ITEM_BASES[piece.baseIdx];
     const pWMin = pBase.wMin ? Math.round(pBase.wMin * scaleFactor * 1.15) : undefined;
     const pWMax = pBase.wMax ? Math.round(pBase.wMax * scaleFactor * 1.15) : undefined;
     const pArm = pBase.armor ? Math.round(pBase.armor * scaleFactor * 1.15) : undefined;
@@ -1029,7 +1042,7 @@ export function generateEquipment(opts: {
       baseId: pBase.id,
       name: piece.name,
       baseName: pBase.name,
-      slot: piece.slot,
+      slot: forceSlot ?? piece.slot,
       weaponCategory: pBase.weaponCategory,
       rarity: 'set',
       iLvl,
@@ -1043,7 +1056,7 @@ export function generateEquipment(opts: {
       implicit: pBase.implicit
         ? { stat: pBase.implicit.stat, value: pBase.implicit.value, label: formatStatLine(pBase.implicit.stat, pBase.implicit.value) }
         : undefined,
-      affixes: rollAffixesForRarity(piece.slot, iLvl + 4, 'set'),
+      affixes: rollAffixesForRarity(piece.slot, iLvl, 'set'),
       maxSockets: Math.min(2, pBase.maxSockets),
       sockets: Array(Math.min(2, pBase.maxSockets)).fill(null),
       setId: chosenSet.id,
@@ -1052,11 +1065,12 @@ export function generateEquipment(opts: {
   }
 
   // Handle Unique Legendary Item
+  const uniques = UNIQUE_ITEMS.filter(u => u.minILvl <= iLvl && matchesSlot(u.slot));
+  if (rarity === 'legendary' && !uniques.length) rarity = 'rare';
   if (rarity === 'legendary') {
-    let pool = UNIQUE_ITEMS.filter((u) => u.minILvl <= iLvl + 8);
-    if (forceSlot) pool = pool.filter((u) => u.slot === forceSlot || (forceSlot === 'ringRight' && u.slot === 'ringLeft'));
-    if (pool.length === 0) pool = UNIQUE_ITEMS.slice(0, 10);
-    const u = pool[Math.floor(Math.random() * pool.length)];
+    const u = uniques[Math.floor(Math.random() * uniques.length)];
+    const uniqueBase = ITEM_BASES.find(b => b.slot === (u.slot === 'ringRight' ? 'ringLeft' : u.slot)
+      && b.weaponCategory === u.weaponCategory) ?? base;
 
     const fixedAffixes: RolledAffix[] = Object.entries(u.bonuses).map(([st, val], idx) => {
       const jitter = val && val > 3 ? Math.max(1, Math.round(val * (0.9 + Math.random() * 0.22))) : (val ?? 1);
@@ -1076,10 +1090,10 @@ export function generateEquipment(opts: {
 
     return {
       uid: nextItemUid(),
-      baseId: base.id,
+      baseId: uniqueBase.id,
       name: u.name,
-      baseName: base.name,
-      slot: u.slot,
+      baseName: uniqueBase.name,
+      slot: forceSlot ?? u.slot,
       weaponCategory: u.weaponCategory,
       rarity: 'legendary',
       iLvl,
@@ -1182,10 +1196,10 @@ export function generateMapStone(tier: number): EquipmentItem {
 export function rollRuneOrGemDrop(iLvl: number, runeFindPct: number): SocketContent {
   const isRune = Math.random() < Math.min(0.82, 0.52 + runeFindPct * 0.003);
   if (isRune) {
-    const eligible = ALL_RUNES.filter((r) => r.minILvl <= iLvl + 4);
+    const eligible = ALL_RUNES.filter((r) => r.minILvl <= iLvl);
     // Weight slightly so high runes (#20..#24) feel genuinely exciting!
     const idx = Math.floor(Math.pow(Math.random(), 1.35) * eligible.length);
-    const chosen = eligible[Math.min(eligible.length - 1, eligible.length - 1 - idx)] ?? ALL_RUNES[0];
+    const chosen = eligible[idx] ?? ALL_RUNES[0];
     return {
       kind: 'rune',
       id: chosen.id,
@@ -1304,7 +1318,7 @@ export function applyCurrencyCraft(
       const sufCnt = item.affixes.filter((a) => !a.isPrefix).length;
       const wantPre = preCnt < 3 && (sufCnt >= 3 || Math.random() < 0.5);
       const used = new Set(item.affixes.map((a) => a.affixId));
-      const added = rollSingleAffix(item.slot, item.iLvl + 6, wantPre, used);
+      const added = rollSingleAffix(item.slot, item.iLvl, wantPre, used);
       if (!added) return { ok: false, msg: '无可用词缀可追加！', item };
       return {
         ok: true,
@@ -1313,7 +1327,7 @@ export function applyCurrencyCraft(
       };
     }
     case 'divine': {
-      if (item.affixes.length === 0 || item.rarity === 'runeword') {
+      if (!item.affixes.some(a => !a.locked && a.max > a.min) || item.rarity === 'runeword') {
         return { ok: false, msg: '该装备没有可重随数值范围的词缀！', item };
       }
       const rerolled = item.affixes.map((a) =>
@@ -1352,13 +1366,14 @@ export function applyCurrencyCraft(
         };
       } else if (roll < 0.72) {
         // Outcome 2 (30%): Add extra socket + temper +2!
-        const nextMaxSock = Math.min(6, item.maxSockets + 1);
+      // A complete word must keep its exact socket count. Corruption locks crafting, not filling empty sockets.
+      const nextMaxSock = item.rarity === 'runeword' ? item.maxSockets : Math.min(6, item.maxSockets + 1);
         const nextSockets = [...item.sockets];
         while (nextSockets.length < nextMaxSock) nextSockets.push(null);
         return {
           ok: true,
-          msg: `★ 瓦尔异变！装备淬炼直接突破 +2 且凹槽上限扩充至 ${nextMaxSock} 孔！`,
-          item: { ...item, corrupted: true, temperLevel: item.temperLevel + 2, maxSockets: nextMaxSock, sockets: nextSockets }
+        msg: `★ 瓦尔异变！淬炼 +${Math.min(15, item.temperLevel + 2)}，共 ${nextMaxSock} 孔。`,
+        item: evaluateRuneword({ ...item, corrupted: true, temperLevel: Math.min(15, item.temperLevel + 2), maxSockets: nextMaxSock, sockets: nextSockets })
         };
       } else if (roll < 0.88) {
         // Outcome 3 (16%): Nothing changes except corrupted lock
@@ -1378,6 +1393,7 @@ export function applyCurrencyCraft(
             setId: undefined,
             setName: undefined,
             runewordId: undefined,
+          runewordWord: undefined,
             affixes: brickAff,
             corrupted: true
           }

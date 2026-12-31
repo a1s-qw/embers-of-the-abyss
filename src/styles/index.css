@@ -361,6 +361,7 @@ button {
   align-items: flex-end;
   gap: 8px;
   z-index: 10;
+  pointer-events: none;
 }
 
 .minimap-box {
@@ -376,9 +377,9 @@ button {
   text-align: center;
   padding-top: 2px;
   max-width: 176px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 
 .quick-menu-bar {
@@ -386,9 +387,11 @@ button {
   gap: 5px;
   flex-wrap: wrap;
   justify-content: flex-end;
+  max-width: 208px;
 }
 
 .menu-btn {
+  pointer-events: auto;
   background: rgba(22, 19, 24, 0.93);
   border: 1px solid var(--bronze-dim);
   color: var(--text-main);
@@ -630,6 +633,7 @@ button {
 .window-body {
   flex: 1;
   overflow-y: auto;
+  min-height: 0;
   padding: 16px 18px;
 }
 
@@ -639,12 +643,14 @@ button {
   grid-template-columns: 310px 1fr 310px;
   gap: 16px;
   height: 100%;
+  grid-template-rows: minmax(0, 1fr);
 }
 
 @media (max-width: 980px) {
   .inv-layout {
     grid-template-columns: 1fr;
     height: auto;
+    grid-template-rows: auto;
   }
 }
 
@@ -722,7 +728,36 @@ button {
 }
 
 /* Item Tooltip Comparison Card */
+
+.tree-inspector, .inv-layout > .stone-box {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tree-inspector > *, .inv-layout > .stone-box > * { flex-shrink: 0; }
+
+.hud-top-right.in-town .quick-menu-bar {
+  position: fixed;
+  right: 14px;
+  top: 12px;
+  max-width: min(60vw, 620px);
+}
+.hud-top-right.in-town .minimap-box { margin-top: 40px; }
+@media (max-height: 760px), (max-width: 1100px) {
+  .hud-top-right.in-town .minimap-box { display: none; }
+}
+.floating-item {
+  position: fixed;
+  z-index: 20;
+  pointer-events: none;
+  width: min(320px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
 .tooltip-card {
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
   background: rgba(11, 9, 14, 0.98);
   border: 1px solid var(--bronze-mid);
   padding: 12px 14px;

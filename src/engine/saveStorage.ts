@@ -1,5 +1,5 @@
 import { CLASS_META } from '../data/skillsData';
-import { generateEquipment } from '../data/affixesAndLoot';
+import { evaluateRuneword, generateEquipment, STAT_LABELS } from '../data/affixesAndLoot';
 import { AccountSaveState, CharacterSave, ClassId } from '../types/game';
 
 const STORAGE_KEY = 'embers_of_the_abyss_save_v2';
@@ -12,13 +12,10 @@ export function createNewCharacter(name: string, classId: ClassId, hardcore = fa
     classId,
     magicFind: 0,
     forceRarity: 'magic',
-    forceSlot: 'mainHand'
+    forceSlot: 'mainHand',
+    forceBaseId: starterWeaponSlot
   });
-  // Ensure matching weapon category for class starter
-  if (classId === 'vanguard') starterWeapon.weaponCategory = 'sword';
-  if (classId === 'arcanist') starterWeapon.weaponCategory = 'staff';
-  if (classId === 'ranger') starterWeapon.weaponCategory = 'bow';
-  starterWeapon.baseId = starterWeaponSlot;
+
 
   const starterBoots = generateEquipment({
     iLvl: 1,
@@ -104,25 +101,58 @@ export function createDefaultAccountState(): AccountSaveState {
   };
 }
 
+function readAccount(parsed: AccountSaveState): AccountSaveState | null {
+  if (parsed?.version !== 2 || !Array.isArray(parsed.characters) || !parsed.characters.length ||
+      !parsed.characters.some(c => c.id === parsed.activeCharId) ||
+      !Array.isArray(parsed.sharedStash) || !Array.isArray(parsed.discoveredUniques) ||
+      !Array.isArray(parsed.discoveredRunewords) || !parsed.currencies || !parsed.apostleKeys) return null;
+  const normalize = (item: CharacterSave['inventory'][number]) => {
+    if (!item?.uid || !Array.isArray(item.sockets) || !Array.isArray(item.affixes) ||
+        !item.affixes.every(a => a && Object.hasOwn(STAT_LABELS, a.stat) && Number.isFinite(a.value))) {
+      throw new Error('Invalid equipment');
+    }
+    return evaluateRuneword(item);
+  };
+  for (const c of parsed.characters) {
+    if (!Object.hasOwn(CLASS_META, c.classId) || !Number.isInteger(c.level) || c.level < 1 || c.level > 100 ||
+        !Array.isArray(c.hotbar) || c.hotbar.length !== 6 || !c.skillLevels || !c.selectedSkillRunes ||
+        !Array.isArray(c.allocatedPassives) || !c.unlockedFloorByDiff || !Array.isArray(c.socketablesBag) ||
+        !c.equipment || !Array.isArray(c.inventory)) return null;
+    c.inventory = c.inventory.map(normalize);
+    c.equipment = Object.fromEntries(Object.entries(c.equipment).map(([k, v]) => [k, normalize(v)]));
+  }
+  parsed.sharedStash = parsed.sharedStash.map(normalize);
+  return parsed;
+}
+
 export function loadAccountState(): AccountSaveState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createDefaultAccountState();
     const parsed = JSON.parse(raw) as AccountSaveState;
-    if (!parsed || !Array.isArray(parsed.characters) || parsed.characters.length === 0) {
-      return createDefaultAccountState();
-    }
-    return parsed;
+    const checked = readAccount(parsed);
+    if (checked) return checked;
+    throw new Error('Invalid character data');
   } catch {
+    // Keep the original bytes recoverable before the first autosave replaces a damaged save.
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) localStorage.setItem(STORAGE_KEY + '_recovery', raw);
+    } catch {
+      storageBlocked = true;
+    }
     return createDefaultAccountState();
   }
 }
 
-export function saveAccountState(state: AccountSaveState): void {
+let storageBlocked = false;
+export function saveAccountState(state: AccountSaveState): boolean {
+  if (storageBlocked) return false;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    return true;
   } catch {
-    // Ignore storage quota warnings silently
+    return false;
   }
 }
 
@@ -147,8 +177,7 @@ export function importSaveCode(code: string): AccountSaveState | null {
     }
     const json = new TextDecoder().decode(bytes);
     const parsed = JSON.parse(json) as AccountSaveState;
-    if (!parsed || !Array.isArray(parsed.characters) || parsed.characters.length === 0) return null;
-    return parsed;
+    return readAccount(parsed);
   } catch {
     return null;
   }

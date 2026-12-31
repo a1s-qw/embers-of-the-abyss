@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { CURRENCY_DEFS, evaluateRuneword } from '../data/affixesAndLoot';
 import { CLASS_META } from '../data/skillsData';
 import { soundEngine } from '../engine/audio';
-import { computeCharacterStats } from '../engine/statsCalc';
+import { computeCharacterStats, equipSlotFor } from '../engine/statsCalc';
 import { AccountSaveState, CharacterSave, DifficultyId, EquipSlot, EquipmentItem, SocketContent } from '../types/game';
 import { ItemTooltip } from './ItemTooltip';
 
@@ -70,10 +70,7 @@ export const InventoryModal: React.FC<Props> = ({
       ...prev,
       characters: prev.characters.map((c) => {
         if (c.id !== char.id) return c;
-        let targetSlot: EquipSlot = item.slot;
-        if ((item.slot === 'ringLeft' || item.slot === 'ringRight') && c.equipment.ringLeft && !c.equipment.ringRight) {
-          targetSlot = 'ringRight';
-        }
+        const targetSlot = equipSlotFor(c, item);
         const prevEq = c.equipment[targetSlot];
         const nextInv = c.inventory.filter((x) => x.uid !== item.uid);
         if (prevEq) nextInv.push(prevEq);
@@ -124,6 +121,7 @@ export const InventoryModal: React.FC<Props> = ({
 
   const salvageItem = (target: EquipmentItem) => {
     if (target.locked) return;
+    if (target.sockets.some(Boolean) && !window.confirm('分解会同时销毁镶嵌物。确认分解？')) return;
     soundEngine.playCraft();
     const dustGain =
       target.rarity === 'legendary' || target.rarity === 'set'
@@ -155,6 +153,7 @@ export const InventoryModal: React.FC<Props> = ({
             !itm.locked &&
             !itm.isMapStone &&
             !isGreySocketBase &&
+            !itm.sockets.some(Boolean) &&
             (itm.rarity === 'common' || itm.rarity === 'magic' || (maxRarity === 'rare' && itm.rarity === 'rare'));
           if (canSalvage) {
             dustTotal += itm.rarity === 'rare' ? 9 : itm.rarity === 'magic' ? 4 : 2;
@@ -175,7 +174,7 @@ export const InventoryModal: React.FC<Props> = ({
   };
 
   const insertSocketIntoItem = (target: EquipmentItem, fromEquip?: EquipSlot) => {
-    if (!pendingSocket || target.corrupted) return;
+    if (!pendingSocket) return;
     const emptyIdx = target.sockets.findIndex((s) => s === null);
     if (emptyIdx === -1 || target.maxSockets === 0) return;
 
@@ -237,6 +236,7 @@ export const InventoryModal: React.FC<Props> = ({
                     <div
                       key={slot}
                       className={`item-cell ${eq ? `r-${eq.rarity}` : ''}`}
+                      onContextMenu={e => { e.preventDefault(); if (eq && !pendingSocket) unequipSlot(slot); }}
                       onClick={() => {
                         if (!eq) return;
                         if (pendingSocket) insertSocketIntoItem(eq, slot);
@@ -302,7 +302,7 @@ export const InventoryModal: React.FC<Props> = ({
               </div>
 
               <div style={{ borderTop: '1px solid var(--stone-700)', paddingTop: 8, fontSize: '0.77rem', lineHeight: 1.55 }}>
-                <div>综合面板秒伤 (DPS): <strong style={{ color: 'var(--gold-bright)' }}>{stats.sheetDps.toLocaleString()}</strong></div>
+                <div>单次命中基准秒伤 (DPS): <strong style={{ color: 'var(--gold-bright)' }}>{stats.sheetDps.toLocaleString()}</strong></div>
                 <div>护甲值: <strong>{stats.armor}</strong> (同级物免 {(stats.armorDR * 100).toFixed(1)}%)</div>
                 <div>闪避率: {(stats.evadeChance * 100).toFixed(1)}% ｜ 格挡: {(stats.blockChance * 100).toFixed(0)}% / 法格 {(stats.spellBlock * 100).toFixed(0)}%</div>
                 <div>暴击率: {(stats.critChance * 100).toFixed(1)}% ｜ 暴击伤害: {(stats.critMult * 100).toFixed(0)}%</div>
@@ -323,7 +323,7 @@ export const InventoryModal: React.FC<Props> = ({
                 <h3 style={{ margin: 0 }}>战利品行囊 ({char.inventory.length}/40)</h3>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button className="rpg-btn" style={{ padding: '4px 9px', fontSize: '0.75rem' }} onClick={() => batchSalvage('magic')}>
-                    批量分解白/蓝装 (保留多孔底材)
+                    批量分解白/蓝装 (保留多孔底材和镶嵌装)
                   </button>
                   <button className="rpg-btn" style={{ padding: '4px 9px', fontSize: '0.75rem' }} onClick={() => batchSalvage('rare')}>
                     批量分解含黄装
@@ -347,6 +347,7 @@ export const InventoryModal: React.FC<Props> = ({
                     <div
                       key={itm?.uid ?? `empty_${idx}`}
                       className={`item-cell ${itm ? `r-${itm.rarity}` : ''}`}
+                    onContextMenu={e => { e.preventDefault(); if (itm && !pendingSocket) equipFromBag(itm); }}
                       onClick={() => {
                         if (!itm) return;
                         if (pendingSocket) insertSocketIntoItem(itm);
@@ -424,7 +425,7 @@ export const InventoryModal: React.FC<Props> = ({
             </div>
 
             {/* RIGHT COLUMN: Selected Item Detailed Tooltip & Action Bar */}
-            <div className="stone-box" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div className="stone-box" style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0, overflowY: 'auto' }}>
               <h3>装备检视与操作</h3>
               {selectedItem ? (
                 <>

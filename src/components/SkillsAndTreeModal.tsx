@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { formatStatLine } from '../data/affixesAndLoot';
 import { ALL_SKILLS, ASCENDANCIES, CLASS_META, PASSIVE_MAP, PASSIVE_TREE } from '../data/skillsData';
 import { soundEngine } from '../engine/audio';
+import { hasEnigma } from '../engine/statsCalc';
 import { AccountSaveState, AscendancyId, CharacterSave, PassiveNodeDef, SkillDef, StatKey } from '../types/game';
 
 const HOTBAR_LABELS = ['左键', '右键', '键 1', '键 2', '键 3', '键 4'];
@@ -15,7 +16,9 @@ interface Props {
 
 export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutateAccount, onClose }) => {
   const [tab, setTab] = useState<'skills' | 'tree'>(initialTab);
-  const classSkills = useMemo(() => ALL_SKILLS.filter((s) => s.classId === char.classId), [char.classId]);
+  const enigma = hasEnigma(char);
+  const classSkills = useMemo(() => ALL_SKILLS.filter(s =>
+    s.classId === char.classId || (enigma && s.id === 'ar_blink')), [char.classId, enigma]);
   const [selectedSkillId, setSelectedSkillId] = useState<string>(classSkills[0]?.id ?? '');
   const [hoveredNode, setHoveredNode] = useState<PassiveNodeDef | null>(PASSIVE_MAP['core_origin'] ?? null);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -24,7 +27,8 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
   const activeSkill: SkillDef | undefined = classSkills.find((s) => s.id === selectedSkillId) ?? classSkills[0];
 
   const upgradeSkill = (skill: SkillDef) => {
-    const cur = char.skillLevels[skill.id] ?? 0;
+    if (skill.classId !== char.classId) return;
+    const cur = Math.max(1, char.skillLevels[skill.id] ?? 1);
     if (char.skillPoints <= 0 || char.level < skill.unlockCharLvl || cur >= 20) return;
     soundEngine.playCraft();
     onMutateAccount((prev) => ({
@@ -70,7 +74,7 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
         const nextBar = [...c.hotbar] as [string, string, string, string, string, string];
         nextBar[slotIdx] = skillId;
         const nextLvls = { ...c.skillLevels };
-        if (!nextLvls[skillId]) nextLvls[skillId] = 1;
+        if (!nextLvls[skillId] && activeSkill?.classId === c.classId) nextLvls[skillId] = 1;
         return { ...c, hotbar: nextBar, skillLevels: nextLvls };
       })
     }));
@@ -154,10 +158,10 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
             <div style={{ display: 'grid', gridTemplateColumns: '1.15fr 1fr', gap: 18, height: '100%' }}>
               {/* Left: 12 Class Skills Grid */}
               <div className="stone-box" style={{ overflowY: 'auto' }}>
-                <h3>{CLASS_META[char.classId].name} · 12 大技能秘典 (全职业共 36 技能 / 108 符文)</h3>
+                <h3>{CLASS_META[char.classId].name} · {classSkills.length} 项技能秘典 (全职业共 36 技能 / 108 符文)</h3>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 9 }}>
                   {classSkills.map((sk) => {
-                    const unlocked = char.level >= sk.unlockCharLvl;
+                    const unlocked = sk.classId !== char.classId || char.level >= sk.unlockCharLvl;
                     const sLvl = char.skillLevels[sk.id] ?? (unlocked ? 1 : 0);
                     const isSel = sk.id === activeSkill.id;
                     return (
@@ -191,7 +195,7 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
               </div>
 
               {/* Right: Active Skill Inspector, 3 Mutator Runes & Hotbar Assignment */}
-              <div className="stone-box" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="stone-box" style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0, overflowY: 'auto' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--stone-700)', paddingBottom: 10 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                     <img src={activeSkill.icon} alt={activeSkill.name} style={{ width: 48, height: 48, border: '1px solid var(--bronze-mid)' }} />
@@ -205,14 +209,14 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
                   </div>
                   <button
                     className="rpg-btn primary"
-                    disabled={char.skillPoints <= 0 || char.level < activeSkill.unlockCharLvl || (char.skillLevels[activeSkill.id] ?? 1) >= 20}
+                    disabled={activeSkill.classId !== char.classId || char.skillPoints <= 0 || char.level < activeSkill.unlockCharLvl || (char.skillLevels[activeSkill.id] ?? 1) >= 20}
                     onClick={() => upgradeSkill(activeSkill)}
                   >
-                    升级技能 (+8.5%威力) [剩{char.skillPoints}点]
+                  {activeSkill.classId !== char.classId ? '虚空谜团赋予 · 不可升级' : '升级技能 (+8.5%威力) [剩' + char.skillPoints + '点]'}
                   </button>
                 </div>
 
-                <div style={{ fontSize: '0.85rem', lineHeight: 1.55, color: '#e6dfd3' }}>{activeSkill.desc}</div>
+                <div style={{ fontSize: '0.85rem', lineHeight: 1.55, color: '#e6dfd3' }}>{activeSkill.desc}{['vg_bloodrage', 'ar_manashield', 'sr_imbue', 'sr_windwalk'].includes(activeSkill.id) && ' 再按可提前关闭，冷却保留。'}</div>
 
                 {/* 3 Mutator Runes */}
                 <div>
@@ -222,7 +226,7 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {activeSkill.runes.map((rn) => {
                       const sLvl = Math.max(1, char.skillLevels[activeSkill.id] ?? 1);
-                      const runeUnlocked = char.level >= activeSkill.unlockCharLvl && sLvl >= rn.unlockSkillLvl;
+                      const runeUnlocked = activeSkill.classId === char.classId && char.level >= activeSkill.unlockCharLvl && sLvl >= rn.unlockSkillLvl;
                       const isPicked = char.selectedSkillRunes[activeSkill.id] === rn.id;
                       return (
                         <div
@@ -264,7 +268,7 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
                         <button
                           key={lbl}
                           className="rpg-btn"
-                          disabled={char.level < activeSkill.unlockCharLvl}
+                          disabled={activeSkill.classId === char.classId && char.level < activeSkill.unlockCharLvl}
                           onClick={() => assignToHotbar(idx, activeSkill.id)}
                           style={{ padding: '6px 4px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}
                         >
@@ -297,7 +301,9 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
                 onMouseDown={(e) => setDragStart({ mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y })}
                 onMouseMove={(e) => {
                   if (!dragStart) return;
-                  setPan({ x: dragStart.px + (e.clientX - dragStart.mx), y: dragStart.py + (e.clientY - dragStart.my) });
+                    const box = e.currentTarget.getBoundingClientRect();
+                    const scale = 1040 / Math.max(1, Math.min(box.width, box.height));
+                    setPan({ x: dragStart.px + (e.clientX - dragStart.mx) * scale, y: dragStart.py + (e.clientY - dragStart.my) * scale });
                 }}
                 onMouseUp={() => setDragStart(null)}
                 onMouseLeave={() => setDragStart(null)}
@@ -381,7 +387,7 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
               </div>
 
               {/* Right Column: Hovered Constellation Node + Lv.35 Ascendancy Trial */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="tree-inspector" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div className="stone-box">
                   <h3>星辰节点检视</h3>
                   {hoveredNode ? (
