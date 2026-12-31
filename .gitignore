@@ -1,0 +1,28 @@
+# Dependencies & build output
+node_modules/
+dist/
+
+# Environment & secrets
+.env
+.env.*
+.firebaserc
+
+# Logs & OS
+*.log
+.DS_Store
+
+# VM home directory system folders (workspace is /home/antigravity)
+.android/
+.bash_history
+.bash_logout
+.bashrc
+.profile
+.bun/
+.cache/
+.config/
+.gemini/
+.gradle/
+.local/
+.npm/
+.ssh/
+upload/

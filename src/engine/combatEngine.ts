@@ -1,0 +1,3305 @@
+import { ASSET_MANIFEST } from '../data/assetManifest';
+import { CLASS_META, SKILL_MAP } from '../data/skillsData';
+import {
+  CURRENCY_DEFS,
+  generateEquipment,
+  generateMapStone,
+  rollRuneOrGemDrop
+} from '../data/affixesAndLoot';
+import {
+  ACT_BOSSES,
+  APOSTLE_BOSSES,
+  ELITE_AFFIXES,
+  EliteAffixId,
+  getDifficultyPenalty,
+  MONSTER_TEMPLATES,
+  MonsterTemplate,
+  PINNACLE_AZATHOTH,
+  xpLevelDiffMultiplier,
+  xpRequiredForLevel
+} from '../data/monstersAndProgression';
+import { assetCache } from './assetsLoader';
+import { soundEngine } from './audio';
+import { DungeonMap, DungeonProp, TILE_SIZE, updateFOV } from './dungeonGen';
+import { computeCharacterStats } from './statsCalc';
+import {
+  AccountSaveState,
+  ApostleKeyId,
+  CharacterSave,
+  ComputedStats,
+  CurrencyId,
+  ElementType,
+  EquipmentItem,
+  SkillDef,
+  SocketContent
+} from '../types/game';
+
+export interface MonsterEntity {
+  id: string;
+  tpl: MonsterTemplate;
+  name: string;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  hp: number;
+  maxHp: number;
+  level: number;
+  tier: 'normal' | 'champion' | 'rare' | 'boss' | 'dummy';
+  affixes: EliteAffixId[];
+  facingLeft: boolean;
+  animTime: number;
+  hitFlash: number;
+  attackCd: number;
+  specialCd: number;
+  arcaneAngle: number;
+  shieldActiveTimer: number;
+  frozenTimer: number;
+  bleedDps: number;
+  bleedTimer: number;
+  poisonDps: number;
+  poisonTimer: number;
+  shockTimer: number;
+  telegraph?: {
+    kind: 'slam' | 'spiral' | 'charge';
+    x: number;
+    y: number;
+    radius: number;
+    timer: number;
+    maxTimer: number;
+  };
+}
+
+export interface ProjectileEntity {
+  id: string;
+  fromPlayer: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  element: ElementType;
+  damage: number;
+  isCrit: boolean;
+  pierceLeft: number;
+  chainLeft: number;
+  aoeOnHit: number;
+  life: number;
+  color: string;
+  hitIds: Set<string>;
+}
+
+export interface GroundZoneEntity {
+  id: string;
+  fromPlayer: boolean;
+  kind: 'rain' | 'blackhole' | 'fire_trail' | 'enemy_freeze_bomb' | 'enemy_molten_bomb' | 'enemy_plague' | 'totem';
+  x: number;
+  y: number;
+  radius: number;
+  element: ElementType;
+  dps: number;
+  timer: number;
+  maxTimer: number;
+  tickAccum: number;
+  pullStrength?: number;
+  color: string;
+}
+
+export interface SlashEffect {
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  fullCircle?: boolean;
+}
+
+export interface ChainBoltVisual {
+  points: { x: number; y: number }[];
+  color: string;
+  life: number;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  life: number;
+  maxLife: number;
+  gravity?: number;
+}
+
+export interface FloorDecal {
+  x: number;
+  y: number;
+  color: string;
+  size: number;
+}
+
+export interface FloatingText {
+  x: number;
+  y: number;
+  vy: number;
+  text: string;
+  color: string;
+  scale: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface GroundLoot {
+  id: string;
+  x: number;
+  y: number;
+  dropAnim: number;
+  kind: 'gold' | 'equip' | 'socketable' | 'currency' | 'potion_hp' | 'potion_mp' | 'apostle_key';
+  goldAmount?: number;
+  equip?: EquipmentItem;
+  socketable?: SocketContent;
+  currencyId?: CurrencyId;
+  currencyAmount?: number;
+  apostleKey?: ApostleKeyId;
+}
+
+export interface HudSnapshot {
+  hp: number;
+  maxHp: number;
+  shield: number;
+  mp: number;
+  maxMp: number;
+  level: number;
+  xp: number;
+  xpNeed: number;
+  gold: number;
+  hpFlasks: number;
+  mpFlasks: number;
+  dashCd: number;
+  skillCds: number[];
+  activeBuffs: { name: string; color: string; remain: number }[];
+  bossBar: { name: string; hp: number; maxHp: number; affixes: string[] } | null;
+  nearbyPrompt: { propId: string; label: string; subLabel?: string } | null;
+  hoveredLoot: GroundLoot | null;
+  dummyDps: { currentDps: number; maxHit: number; totalDmg: number } | null;
+  curseEvent: { remain: number; kills: number; target: number } | null;
+  floorCleared: boolean;
+  bannerMsg: { title: string; sub: string; color: string } | null;
+}
+
+export type NpcPanelKind = 'blacksmith' | 'runemaster' | 'gambler' | 'stash' | 'waypoint';
+
+const ELEMENT_COLORS: Record<ElementType, string> = {
+  physical: '#f0d9b5',
+  fire: '#ff6a2b',
+  cold: '#5cd6ff',
+  lightning: '#ffe44d',
+  poison: '#5dff7a',
+  chaos: '#c966ff'
+};
+
+export class DungeonCombatRuntime {
+  public map: DungeonMap;
+  public playerX: number;
+  public playerY: number;
+  public facing: 'down' | 'up' | 'left' | 'right' = 'down';
+  public aimAngle = 0;
+  public isMoving = false;
+  public swingAnim = 0;
+  public playerAnimTime = 0;
+
+  public hp = 150;
+  public mp = 100;
+  public shield = 0;
+  public hpFlasks = 5;
+  public mpFlasks = 5;
+  public dashCd = 0;
+  public dashTimer = 0;
+  public dashVx = 0;
+  public dashVy = 0;
+  public iframeTimer = 0;
+  public skillCds: Record<string, number> = {};
+
+  public buffs = {
+    frenzy: 0,
+    fortune: 0,
+    warcry: 0,
+    manashield: 0,
+    windwalk: 0,
+    ult: 0
+  };
+
+  public monsters: MonsterEntity[] = [];
+  public projectiles: ProjectileEntity[] = [];
+  public zones: GroundZoneEntity[] = [];
+  public slashes: SlashEffect[] = [];
+  public bolts: ChainBoltVisual[] = [];
+  public particles: Particle[] = [];
+  public bloodDecals: FloorDecal[] = [];
+  public floatingTexts: FloatingText[] = [];
+  public groundLoots: GroundLoot[] = [];
+  public afterimages: { x: number; y: number; life: number }[] = [];
+
+  public keysDown = new Set<string>();
+  public mouseLeftDown = false;
+  public mouseRightDown = false;
+  public mouseScreenX = 0;
+  public mouseScreenY = 0;
+  public cameraX = 0;
+  public cameraY = 0;
+  public shakeMag = 0;
+  public hitstopTimer = 0;
+  public bannerMsg: { title: string; sub: string; color: string; timer: number } | null = null;
+
+  // Dummy DPS meter rolling 4s window
+  private dummyHits: { time: number; dmg: number }[] = [];
+  private dummyMaxHit = 0;
+  private dummyTotal = 0;
+  private totalTime = 0;
+  private seq = 1;
+  private lightCanvas: HTMLCanvasElement;
+  private lightCtx: CanvasRenderingContext2D;
+
+  public stats: ComputedStats;
+  public onMutateAccount: (mutator: (prev: AccountSaveState) => AccountSaveState) => void;
+  public onOpenNpcPanel: (panel: NpcPanelKind) => void;
+  public onRequestFloorChange: (mode: 'town' | 'next_floor' | 'advance_difficulty') => void;
+
+  constructor(
+    map: DungeonMap,
+    char: CharacterSave,
+    callbacks: {
+      onMutateAccount: (mutator: (prev: AccountSaveState) => AccountSaveState) => void;
+      onOpenNpcPanel: (panel: NpcPanelKind) => void;
+      onRequestFloorChange: (mode: 'town' | 'next_floor' | 'advance_difficulty') => void;
+    }
+  ) {
+    this.map = map;
+    this.playerX = map.spawnX;
+    this.playerY = map.spawnY;
+    this.cameraX = this.playerX;
+    this.cameraY = this.playerY;
+    this.onMutateAccount = callbacks.onMutateAccount;
+    this.onOpenNpcPanel = callbacks.onOpenNpcPanel;
+    this.onRequestFloorChange = callbacks.onRequestFloorChange;
+
+    this.stats = computeCharacterStats(char, map.difficulty);
+    this.hp = this.stats.maxHp;
+    this.mp = char.classId === 'vanguard' ? 25 : this.stats.maxMp;
+
+    this.lightCanvas = document.createElement('canvas');
+    this.lightCanvas.width = 960;
+    this.lightCanvas.height = 540;
+    this.lightCtx = this.lightCanvas.getContext('2d')!;
+
+    this.populateMonsters();
+    this.showBanner(map.title, map.isTown ? '整备装备、锻造符文或测试木桩秒伤' : '清剿深渊魔物，搜寻暗金光柱与远古符文', '#ffd27d');
+  }
+
+  public showBanner(title: string, sub: string, color = '#ffd27d') {
+    this.bannerMsg = { title, sub, color, timer: 3.4 };
+  }
+
+  public refreshStats(char: CharacterSave) {
+    this.stats = computeCharacterStats(char, this.map.difficulty, {
+      frenzy: this.buffs.frenzy > 0,
+      fortune: this.buffs.fortune > 0,
+      warcry: this.buffs.warcry > 0,
+      manashield: this.buffs.manashield > 0,
+      windwalk: this.buffs.windwalk > 0,
+      ult: this.buffs.ult > 0
+    });
+    this.hp = Math.min(this.hp, this.stats.maxHp);
+    if (char.classId !== 'vanguard') {
+      this.mp = Math.min(this.mp, this.stats.maxMp);
+    }
+  }
+
+  private populateMonsters() {
+    this.monsters = [];
+    if (this.map.isTown) {
+      // Place attackable DPS Training Dummy in Ashenhaven Sanctuary courtyard!
+      this.monsters.push({
+        id: 'town_dummy',
+        tpl: {
+          id: 'dummy',
+          name: '试炼木桩 (DPS测试)',
+          biomes: ['town'],
+          staticKey: 'dummy',
+          role: 'tank',
+          element: 'physical',
+          hpMult: 9999,
+          dmgMult: 0,
+          speed: 0,
+          radius: 18,
+          xpMult: 0
+        },
+        name: '试炼木桩 (秒伤测试)',
+        x: 14.5 * TILE_SIZE,
+        y: 15.8 * TILE_SIZE,
+        vx: 0,
+        vy: 0,
+        hp: 10_000_000,
+        maxHp: 10_000_000,
+        level: this.stats.level,
+        tier: 'dummy',
+        affixes: [],
+        facingLeft: false,
+        animTime: 0,
+        hitFlash: 0,
+        attackCd: 999,
+        specialCd: 999,
+        arcaneAngle: 0,
+        shieldActiveTimer: 0,
+        frozenTimer: 0,
+        bleedDps: 0,
+        bleedTimer: 0,
+        poisonDps: 0,
+        poisonTimer: 0,
+        shockTimer: 0
+      });
+      return;
+    }
+
+    const mLvl = this.map.monsterLevel;
+    // Smooth exponential monster HP & Damage scaling across Lv.1 .. Lv.100 matching multi-bucket player progression
+    const baseHp = (52 + mLvl * 26 + Math.pow(mLvl, 2.08) * 1.45) * (this.map.mapModifiers?.monsterHpMult ?? 1);
+    const basePool = MONSTER_TEMPLATES.filter((m) => m.biomes.includes(this.map.biome));
+    const pool = basePool.length > 0 ? basePool : MONSTER_TEMPLATES;
+    const affixKeys = Object.keys(ELITE_AFFIXES) as EliteAffixId[];
+
+    const rollAffixes = (cnt: number): EliteAffixId[] => {
+      const copy = [...affixKeys];
+      const out: EliteAffixId[] = [];
+      while (out.length < cnt && copy.length > 0) {
+        const idx = Math.floor(Math.random() * copy.length);
+        out.push(copy.splice(idx, 1)[0]);
+      }
+      return out;
+    };
+
+    if (this.map.mapTier === 17) {
+      // Lv.100 Uber Azathoth Pinnacle Fight!
+      const bossRoom = this.map.rooms[this.map.rooms.length - 1];
+      this.monsters.push({
+        id: `boss_pinnacle`,
+        tpl: PINNACLE_AZATHOTH,
+        name: PINNACLE_AZATHOTH.name,
+        x: (bossRoom.cx + 0.5) * TILE_SIZE,
+        y: (bossRoom.cy + 0.5) * TILE_SIZE,
+        vx: 0,
+        vy: 0,
+        hp: Math.round(baseHp * PINNACLE_AZATHOTH.hpMult),
+        maxHp: Math.round(baseHp * PINNACLE_AZATHOTH.hpMult),
+        level: 100,
+        tier: 'boss',
+        affixes: ['arcane', 'frozen', 'vortex', 'molten'],
+        facingLeft: false,
+        animTime: 0,
+        hitFlash: 0,
+        attackCd: 1.5,
+        specialCd: 3.5,
+        arcaneAngle: 0,
+        shieldActiveTimer: 0,
+        frozenTimer: 0,
+        bleedDps: 0,
+        bleedTimer: 0,
+        poisonDps: 0,
+        poisonTimer: 0,
+        shockTimer: 0
+      });
+      return;
+    }
+
+    const extraAffixByDiff = this.map.difficulty === 'normal' ? 0 : this.map.difficulty === 'nightmare' ? 1 : 2;
+
+    for (const room of this.map.rooms) {
+      if (room.tag === 'start') continue;
+
+      if (room.tag === 'boss') {
+        const isActEnd = !this.map.mapTier && this.map.floorInAct === 5;
+        let bossTpl: MonsterTemplate;
+        if (this.map.mapTier && this.map.mapTier >= 13) {
+          // High-tier T13..T16 Abyssal Maps are guarded by the 4 Abyssal Apostles who drop Pinnacle Keys!
+          bossTpl = APOSTLE_BOSSES[(this.map.mapTier + this.map.act) % APOSTLE_BOSSES.length];
+        } else if (isActEnd || this.map.mapTier) {
+          bossTpl = ACT_BOSSES[this.map.act] ?? ACT_BOSSES[1];
+        } else {
+          // Floor Sub-boss Overlord
+          bossTpl = pool[pool.length - 1];
+        }
+
+        const hpMult = isActEnd || this.map.mapTier ? bossTpl.hpMult : Math.max(6.5, bossTpl.hpMult * 3.8);
+        const bossName =
+          isActEnd || this.map.mapTier ? bossTpl.name : `深渊层主 · 狂暴${bossTpl.name}`;
+        this.monsters.push({
+          id: `mob_boss_${this.seq++}`,
+          tpl: bossTpl,
+          name: bossName,
+          x: (room.cx + 0.5) * TILE_SIZE,
+          y: (room.cy + 0.5) * TILE_SIZE,
+          vx: 0,
+          vy: 0,
+          hp: Math.round(baseHp * hpMult),
+          maxHp: Math.round(baseHp * hpMult),
+          level: mLvl + 2,
+          tier: 'boss',
+          affixes: rollAffixes(Math.min(4, 1 + extraAffixByDiff + (isActEnd ? 1 : 0))),
+          facingLeft: false,
+          animTime: 0,
+          hitFlash: 0,
+          attackCd: 1.2,
+          specialCd: 3.0,
+          arcaneAngle: 0,
+          shieldActiveTimer: 0,
+          frozenTimer: 0,
+          bleedDps: 0,
+          bleedTimer: 0,
+          poisonDps: 0,
+          poisonTimer: 0,
+          shockTimer: 0
+        });
+        continue;
+      }
+
+      const packCount = 4 + Math.floor(Math.random() * 4) + (this.map.mapTier ? 2 : 0);
+      for (let i = 0; i < packCount; i++) {
+        const mx = (room.x + 1.5 + Math.random() * Math.max(1, room.w - 3)) * TILE_SIZE;
+        const my = (room.y + 1.5 + Math.random() * Math.max(1, room.h - 3)) * TILE_SIZE;
+        const tpl = pool[Math.floor(Math.random() * pool.length)];
+
+        let tier: MonsterEntity['tier'] = 'normal';
+        let affixes: EliteAffixId[] = [];
+        if (room.tag === 'elite' && i === 0) {
+          tier = 'rare';
+          affixes = rollAffixes(Math.min(4, 2 + extraAffixByDiff));
+        } else if ((room.tag === 'elite' && i <= 2) || Math.random() < 0.14) {
+          tier = 'champion';
+          affixes = rollAffixes(Math.min(3, 1 + Math.floor(extraAffixByDiff * 0.6)));
+        }
+
+        const tierHpMult = tier === 'rare' ? 3.8 : tier === 'champion' ? 2.2 : 1.0;
+        const juggMult = affixes.includes('juggernaut') ? 1.35 : 1.0;
+        const finalHp = Math.round(baseHp * tpl.hpMult * tierHpMult * juggMult);
+
+        this.monsters.push({
+          id: `mob_${this.seq++}`,
+          tpl,
+          name: tier === 'rare' ? `★ 头目 · ${tpl.name}` : tier === 'champion' ? `精英 · ${tpl.name}` : tpl.name,
+          x: mx,
+          y: my,
+          vx: 0,
+          vy: 0,
+          hp: finalHp,
+          maxHp: finalHp,
+          level: mLvl + (tier === 'rare' ? 1 : 0),
+          tier,
+          affixes,
+          facingLeft: Math.random() < 0.5,
+          animTime: Math.random() * 5,
+          hitFlash: 0,
+          attackCd: 0.6 + Math.random() * 0.8,
+          specialCd: 2.5 + Math.random() * 2.5,
+          arcaneAngle: Math.random() * Math.PI * 2,
+          shieldActiveTimer: 0,
+          frozenTimer: 0,
+          bleedDps: 0,
+          bleedTimer: 0,
+          poisonDps: 0,
+          poisonTimer: 0,
+          shockTimer: 0
+        });
+      }
+    }
+  }
+
+  public isWalkable(worldX: number, worldY: number, pad = 10): boolean {
+    const pts = [
+      [worldX - pad, worldY - pad],
+      [worldX + pad, worldY - pad],
+      [worldX - pad, worldY + pad],
+      [worldX + pad, worldY + pad]
+    ];
+    for (const [px, py] of pts) {
+      const tx = Math.floor(px / TILE_SIZE);
+      const ty = Math.floor(py / TILE_SIZE);
+      if (tx < 0 || tx >= this.map.width || ty < 0 || ty >= this.map.height) return false;
+      if (this.map.tiles[ty][tx] === 'wall' || this.map.tiles[ty][tx] === 'void') return false;
+    }
+    return true;
+  }
+
+  public useFlask(kind: 'hp' | 'mp') {
+    if (kind === 'hp') {
+      if (this.hpFlasks <= 0 || this.hp >= this.stats.maxHp) return;
+      this.hpFlasks--;
+      const heal = Math.round(this.stats.maxHp * 0.42 * this.stats.flaskEff);
+      this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+      soundEngine.playPotion();
+      this.addFloatingText(this.playerX, this.playerY - 26, `+${heal}`, '#5cff7d', 1.1);
+    } else {
+      if (this.mpFlasks <= 0) return;
+      this.mpFlasks--;
+      const gain = Math.round(this.stats.maxMp * 0.48 * this.stats.flaskEff);
+      this.mp = Math.min(this.stats.maxMp, this.mp + gain);
+      soundEngine.playPotion();
+      this.addFloatingText(this.playerX, this.playerY - 26, `+${gain}`, '#63b8ff', 1.1);
+    }
+  }
+
+  public triggerDash() {
+    if (this.dashCd > 0) return;
+    this.dashCd = Math.max(1.1, 2.2 * (1 - this.stats.cdr * 0.5));
+    this.dashTimer = 0.2;
+    this.iframeTimer = 0.28;
+    const angle = this.aimAngle;
+    this.dashVx = Math.cos(angle) * 490;
+    this.dashVy = Math.sin(angle) * 490;
+    soundEngine.playDash();
+    this.spawnParticles(this.playerX, this.playerY, '#d8e6ff', 12, 110);
+  }
+
+  public interactNearestProp(char: CharacterSave): boolean {
+    const prompt = this.findNearestPrompt();
+    if (!prompt) return false;
+    const prop = this.map.props.find((p) => p.id === prompt.propId);
+    if (!prop) return false;
+
+    if (prop.kind === 'npc_blacksmith') {
+      this.onOpenNpcPanel('blacksmith');
+      return true;
+    }
+    if (prop.kind === 'npc_runemaster') {
+      this.onOpenNpcPanel('runemaster');
+      return true;
+    }
+    if (prop.kind === 'npc_gambler') {
+      this.onOpenNpcPanel('gambler');
+      return true;
+    }
+    if (prop.kind === 'npc_stash') {
+      this.onOpenNpcPanel('stash');
+      return true;
+    }
+    if (prop.kind === 'npc_waypoint') {
+      this.onOpenNpcPanel('waypoint');
+      return true;
+    }
+    if (prop.kind === 'portal_town') {
+      this.onRequestFloorChange('town');
+      return true;
+    }
+    if (prop.kind === 'portal_next') {
+      const bossAlive = this.monsters.some((m) => m.tier === 'boss' && m.hp > 0);
+      if (bossAlive) {
+        this.showBanner('传送裂隙封印中', '需先击败本层守卫首领方可通行！', '#ff5e5e');
+        return true;
+      }
+      if (this.map.mapTier) {
+        this.onRequestFloorChange('town');
+      } else if (this.map.globalFloor < 25) {
+        this.onRequestFloorChange('next_floor');
+      } else {
+        this.onRequestFloorChange('advance_difficulty');
+      }
+      return true;
+    }
+    if (prop.kind === 'chest' && !prop.opened) {
+      prop.opened = true;
+      soundEngine.playCoin();
+      this.spawnChestRewards(prop.x, prop.y, char, 2, false);
+      return true;
+    }
+    if (prop.kind === 'cursed_chest' && !prop.opened && prop.curseTimer === undefined) {
+      prop.curseTimer = 30;
+      prop.curseKills = 0;
+      prop.curseTargetKills = 12;
+      this.showBanner('诅咒宝箱试炼开启！', '30 秒内击败 12 只涌出的深渊魔物赢取传奇宝箱！', '#ff8c38');
+      this.spawnCursedWave(prop.x, prop.y, 6);
+      return true;
+    }
+    if (prop.kind.startsWith('shrine_') && !prop.opened) {
+      prop.opened = true;
+      soundEngine.playCraft();
+      if (prop.kind === 'shrine_blood') {
+        this.hp = Math.max(1, Math.round(this.hp * 0.75));
+        this.spawnChestRewards(prop.x, prop.y, char, 2, true);
+        this.showBanner('鲜血献祭完成', '生命化作璀璨战利品！', '#ff4d5e');
+      } else if (prop.kind === 'shrine_frenzy') {
+        this.buffs.frenzy = 45;
+        this.refreshStats(char);
+        this.showBanner('狂战余烬祝福', '45 秒内攻速、施法、冷却与移速大幅飙升！', '#ff9d3b');
+      } else if (prop.kind === 'shrine_fortune') {
+        this.buffs.fortune = 60;
+        this.refreshStats(char);
+        for (let i = 0; i < 6; i++) {
+          this.dropGold(prop.x + (Math.random() - 0.5) * 60, prop.y + (Math.random() - 0.5) * 60, 40 + this.map.monsterLevel * 15);
+        }
+        this.showBanner('贪婪寻宝神龛', '60 秒内装备寻宝率(MF) +150%！', '#ffe066');
+      } else if (prop.kind === 'shrine_vaal') {
+        this.groundLoots.push({
+          id: `loot_${this.seq++}`,
+          x: prop.x,
+          y: prop.y + 18,
+          dropAnim: 1,
+          kind: 'currency',
+          currencyId: 'vaal',
+          currencyAmount: 1
+        });
+        this.spawnCursedWave(prop.x, prop.y, 4);
+        this.showBanner('瓦尔腐化降临', '掉落【瓦尔腐化宝珠】，当心腐化守卫！', '#ff2e55');
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private spawnCursedWave(cx: number, cy: number, count: number) {
+    const basePool = MONSTER_TEMPLATES.filter((m) => m.biomes.includes(this.map.biome));
+    const pool = basePool.length > 0 ? basePool : MONSTER_TEMPLATES;
+    const mLvl = this.map.monsterLevel;
+    const baseHp = 52 + mLvl * 26 + Math.pow(mLvl, 2.08) * 1.45;
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2;
+      const sx = cx + Math.cos(ang) * 95;
+      const sy = cy + Math.sin(ang) * 95;
+      if (!this.isWalkable(sx, sy, 8)) continue;
+      const tpl = pool[Math.floor(Math.random() * pool.length)];
+      const hp = Math.round(baseHp * tpl.hpMult * 1.25);
+      this.monsters.push({
+        id: `mob_wave_${this.seq++}`,
+        tpl,
+        name: `诅咒魔裔 · ${tpl.name}`,
+        x: sx,
+        y: sy,
+        vx: 0,
+        vy: 0,
+        hp,
+        maxHp: hp,
+        level: mLvl,
+        tier: i === 0 ? 'champion' : 'normal',
+        affixes: i === 0 ? ['fast'] : [],
+        facingLeft: false,
+        animTime: 0,
+        hitFlash: 0,
+        attackCd: 0.5,
+        specialCd: 3,
+        arcaneAngle: 0,
+        shieldActiveTimer: 0,
+        frozenTimer: 0,
+        bleedDps: 0,
+        bleedTimer: 0,
+        poisonDps: 0,
+        poisonTimer: 0,
+        shockTimer: 0
+      });
+    }
+  }
+
+  public castSkillSlot(slotIdx: number, char: CharacterSave, targetWorldX: number, targetWorldY: number) {
+    const skillId = char.hotbar[slotIdx];
+    const skill = SKILL_MAP[skillId];
+    if (!skill) return;
+
+    if (char.level < skill.unlockCharLvl) {
+      this.addFloatingText(this.playerX, this.playerY - 30, `需 Lv.${skill.unlockCharLvl} 解锁`, '#ff7373', 0.9);
+      return;
+    }
+
+    if ((this.skillCds[skill.id] ?? 0) > 0) return;
+
+    const baseSkillLvl = Math.max(1, char.skillLevels[skill.id] ?? 1);
+    const effSkillLvl = baseSkillLvl + this.stats.allSkillsBonus;
+    const runeId = char.selectedSkillRunes[skill.id];
+    const activeRune = skill.runes.find((r) => r.id === runeId && baseSkillLvl >= r.unlockSkillLvl);
+
+    const element: ElementType = activeRune?.elementOverride ?? skill.element;
+    const berserkFree = char.ascendancy === 'berserker' && this.hp < this.stats.maxHp * 0.5;
+    const cost = berserkFree
+      ? 0
+      : Math.max(0, Math.round(skill.baseCost * (activeRune?.costMult ?? 1) * (1 - this.stats.costRed)));
+
+    if (cost > 0 && this.mp < cost) {
+      this.addFloatingText(this.playerX, this.playerY - 28, `${CLASS_META[char.classId].resourceName}不足`, '#ff6b6b', 0.85);
+      return;
+    }
+    this.mp -= cost;
+
+    if (skill.generatesResource) {
+      const gen = skill.generatesResource * (activeRune?.specialTag === 'extra_rage' ? 1.65 : 1);
+      this.mp = Math.min(this.stats.maxMp, this.mp + gen);
+    }
+
+    // Cooldown calculation
+    const speedFactor = skill.cooldown === 0 ? 1 / (this.stats.attackRate * Math.max(this.stats.atkSpeedMult, this.stats.castSpeedMult)) : 1;
+    const finalCd =
+      skill.cooldown === 0
+        ? Math.max(0.14, speedFactor * 0.72)
+        : Math.max(0.15, skill.cooldown * (activeRune?.cdMult ?? 1) * (1 - this.stats.cdr));
+    this.skillCds[skill.id] = finalCd;
+
+    const angle = Math.atan2(targetWorldY - this.playerY, targetWorldX - this.playerX);
+    this.aimAngle = angle;
+    this.updateFacingFromAngle(angle);
+    this.swingAnim = 0.24;
+
+    const skillLvlMult = 1 + (effSkillLvl - 1) * 0.085;
+    const runeDmgMult = activeRune?.dmgMult ?? 1;
+    const radiusMult = this.stats.areaRadiusMult * (activeRune?.radiusMult ?? 1);
+
+    // Special rune hooks on cast
+    if (activeRune?.specialTag === 'heal_on_cast') {
+      const h = Math.round(this.stats.maxHp * 0.16);
+      this.hp = Math.min(this.stats.maxHp, this.hp + h);
+      this.addFloatingText(this.playerX, this.playerY - 28, `+${h}`, '#5cff7d', 1.0);
+    }
+    if (activeRune?.specialTag === 'grant_shield') {
+      this.shield = Math.max(this.shield, Math.round(this.stats.maxHp * 0.28));
+    }
+
+    this.executeSkillBehavior(skill, activeRune?.specialTag, element, angle, targetWorldX, targetWorldY, skillLvlMult * runeDmgMult, radiusMult, activeRune?.projBonus ?? 0, char);
+  }
+
+  private rollPlayerDamage(element: ElementType, ratioMult: number, isArea: boolean, isMelee: boolean, isProj: boolean, targetIsBoss: boolean): { dmg: number; isCrit: boolean } {
+    const raw = this.stats.rawMap;
+    const wRoll = this.stats.weaponMin + Math.random() * Math.max(1, this.stats.weaponMax - this.stats.weaponMin);
+    const flatAdd =
+      raw.flatPhys + raw.flatFire + raw.flatCold + raw.flatLightning + raw.flatPoison + raw.flatChaos;
+
+    let incPct = raw.incAllDmg;
+    if (element === 'physical') incPct += raw.incPhys;
+    if (element === 'fire') incPct += raw.incFire + raw.incElemental;
+    if (element === 'cold') incPct += raw.incCold + raw.incElemental;
+    if (element === 'lightning') incPct += raw.incLightning + raw.incElemental;
+    if (element === 'poison') incPct += raw.incPoison + raw.incDot;
+    if (element === 'chaos') incPct += raw.incChaos + raw.incDot;
+    if (isArea) incPct += raw.incArea;
+    if (isMelee) incPct += raw.incMelee;
+    if (isProj) incPct += raw.incProj;
+
+    const primaryAttr = Math.max(this.stats.str, this.stats.dex, this.stats.int);
+    const attrMult = 1 + primaryAttr * 0.0045;
+    const isCrit = Math.random() < this.stats.critChance;
+    const isDbl = Math.random() < this.stats.doubleDmgChance;
+
+    let dmg = (wRoll + flatAdd) * ratioMult * attrMult * (1 + incPct / 100);
+    if (isCrit) dmg *= this.stats.critMult;
+    if (isDbl) dmg *= 2;
+    if (targetIsBoss) dmg *= this.stats.bossDmg;
+
+    return { dmg: Math.max(1, Math.round(dmg)), isCrit };
+  }
+
+  private executeSkillBehavior(
+    skill: SkillDef,
+    specialTag: string | undefined,
+    element: ElementType,
+    angle: number,
+    targetX: number,
+    targetY: number,
+    dmgMult: number,
+    radiusMult: number,
+    runeProjBonus: number,
+    char: CharacterSave
+  ) {
+    const color = ELEMENT_COLORS[element];
+    const ratio = skill.weaponRatio * dmgMult;
+
+    switch (skill.behavior) {
+      case 'melee_arc': {
+        soundEngine.playSlash();
+        const rad = (skill.aoeRadius ?? 78) * radiusMult;
+        this.slashes.push({ x: this.playerX, y: this.playerY, angle, radius: rad, color, life: 0.19, maxLife: 0.19 });
+        this.hitMonstersInCone(this.playerX, this.playerY, angle, rad, 1.35, element, ratio, true, char);
+        this.smashPropsNear(this.playerX + Math.cos(angle) * 36, this.playerY + Math.sin(angle) * 36, rad * 0.85, char);
+
+        if (specialTag === 'sword_wave') {
+          this.spawnPlayerProjectiles(angle, 1, 440, 14, element, ratio * 0.75, 3, 0, 0, color);
+        }
+        break;
+      }
+      case 'spin_channel': {
+        soundEngine.playSlash();
+        const rad = (skill.aoeRadius ?? 88) * radiusMult;
+        this.slashes.push({
+          x: this.playerX,
+          y: this.playerY,
+          angle: this.totalTime * 14,
+          radius: rad,
+          color,
+          life: 0.2,
+          maxLife: 0.2,
+          fullCircle: true
+        });
+        if (specialTag === 'pull_in') {
+          for (const m of this.monsters) {
+            if (m.tier === 'dummy') continue;
+            const d = Math.hypot(m.x - this.playerX, m.y - this.playerY);
+            if (d < rad * 1.45 && d > 18) {
+              m.x -= ((m.x - this.playerX) / d) * 26;
+              m.y -= ((m.y - this.playerY) / d) * 26;
+            }
+          }
+        }
+        if (specialTag === 'fire_trail') {
+          this.zones.push({
+            id: `zn_${this.seq++}`,
+            fromPlayer: true,
+            kind: 'fire_trail',
+            x: this.playerX,
+            y: this.playerY,
+            radius: 44,
+            element: 'fire',
+            dps: this.stats.sheetDps * 0.55,
+            timer: 2.2,
+            maxTimer: 2.2,
+            tickAccum: 0,
+            color: '#ff5c26'
+          });
+        }
+        if (specialTag === 'spin_blades') {
+          this.spawnPlayerProjectiles(this.totalTime * 9, 3, 380, 9, element, ratio * 0.55, 2, 0, 0, color, true);
+        }
+        this.hitMonstersInRadius(this.playerX, this.playerY, rad, element, ratio, true, char);
+        this.smashPropsNear(this.playerX, this.playerY, rad, char);
+        break;
+      }
+      case 'slam_aoe': {
+        soundEngine.playHeavySlam();
+        const isRangedSlam = skill.classId === 'arcanist';
+        const cx = isRangedSlam ? targetX : this.playerX + Math.cos(angle) * 52;
+        const cy = isRangedSlam ? targetY : this.playerY + Math.sin(angle) * 52;
+        const rad = (skill.aoeRadius ?? 96) * radiusMult;
+        this.shakeMag = Math.max(this.shakeMag, 8);
+        this.slashes.push({ x: cx, y: cy, angle: 0, radius: rad, color, life: 0.28, maxLife: 0.28, fullCircle: true });
+        this.spawnParticles(cx, cy, color, 26, 175);
+        const hits = this.hitMonstersInRadius(cx, cy, rad, element, ratio, !isRangedSlam, char);
+        if (specialTag === 'refund_rage' && hits > 0) {
+          this.mp = Math.min(this.stats.maxMp, this.mp + hits * 4);
+        }
+        if (specialTag === 'sparks') {
+          this.spawnPlayerProjectiles(angle, 3, 390, 9, 'lightning', ratio * 0.5, 2, 1, 0, '#ffe44d');
+        }
+        this.smashPropsNear(cx, cy, rad, char);
+        break;
+      }
+      case 'dash_hit': {
+        soundEngine.playDash();
+        this.iframeTimer = 0.35;
+        const maxDist = 175;
+        const steps = 12;
+        let destX = this.playerX;
+        let destY = this.playerY;
+        for (let s = 1; s <= steps; s++) {
+          const tx = this.playerX + Math.cos(angle) * ((maxDist * s) / steps);
+          const ty = this.playerY + Math.sin(angle) * ((maxDist * s) / steps);
+          if (this.isWalkable(tx, ty, 10)) {
+            destX = tx;
+            destY = ty;
+            if (s % 3 === 0) this.afterimages.push({ x: tx, y: ty, life: 0.25 });
+          } else {
+            break;
+          }
+        }
+        if (specialTag === 'fire_trail') {
+          this.zones.push({
+            id: `zn_${this.seq++}`,
+            fromPlayer: true,
+            kind: 'fire_trail',
+            x: (this.playerX + destX) / 2,
+            y: (this.playerY + destY) / 2,
+            radius: 56,
+            element: 'fire',
+            dps: this.stats.sheetDps * 0.7,
+            timer: 2.5,
+            maxTimer: 2.5,
+            tickAccum: 0,
+            color: '#ff6229'
+          });
+        }
+        this.playerX = destX;
+        this.playerY = destY;
+        updateFOV(this.map, this.playerX, this.playerY, 11);
+        const rad = (skill.aoeRadius ?? 80) * radiusMult;
+        this.slashes.push({ x: destX, y: destY, angle: 0, radius: rad, color, life: 0.22, maxLife: 0.22, fullCircle: true });
+        this.spawnParticles(destX, destY, color, 18, 140);
+        this.hitMonstersInRadius(destX, destY, rad, element, ratio, true, char);
+        this.smashPropsNear(destX, destY, rad, char);
+        break;
+      }
+      case 'projectile': {
+        if (skill.classId === 'ranger') soundEngine.playBow();
+        else soundEngine.playSpell(element);
+        const totalProj = Math.max(1, (skill.projCount ?? 1) + runeProjBonus + this.stats.projCountBonus);
+        const pierce = (skill.pierce ?? 0) + (char.ascendancy === 'deadeye' ? 1 : 0);
+        const speed = char.ascendancy === 'deadeye' ? 580 : 450;
+        const aoeHit = skill.aoeRadius ? skill.aoeRadius * radiusMult : 0;
+        const ring360 = specialTag === 'ring_360';
+        this.spawnPlayerProjectiles(angle, totalProj, speed, aoeHit > 0 ? 11 : 8, element, ratio, pierce, this.stats.chainCountBonus, aoeHit, color, ring360);
+        break;
+      }
+      case 'chain_arc': {
+        soundEngine.playSpell('lightning');
+        const jumps = (skill.hitCount ?? 5) + runeProjBonus + this.stats.chainCountBonus;
+        const searchRad = (skill.aoeRadius ?? 210) * radiusMult;
+        const visited = new Set<string>();
+        const pts: { x: number; y: number }[] = [{ x: this.playerX, y: this.playerY }];
+        let curX = targetX;
+        let curY = targetY;
+
+        for (let j = 0; j < jumps; j++) {
+          let best: MonsterEntity | null = null;
+          let bestD = searchRad;
+          for (const m of this.monsters) {
+            if (m.hp <= 0 || visited.has(m.id)) continue;
+            const d = Math.hypot(m.x - curX, m.y - curY);
+            if (d <= bestD) {
+              bestD = d;
+              best = m;
+            }
+          }
+          if (!best) break;
+          visited.add(best.id);
+          pts.push({ x: best.x, y: best.y });
+          const roll = this.rollPlayerDamage(element, ratio * Math.pow(0.94, j), false, false, false, best.tier === 'boss');
+          this.applyDamageToMonster(best, roll.dmg, roll.isCrit, element, char);
+          curX = best.x;
+          curY = best.y;
+        }
+        if (pts.length === 1) {
+          pts.push({ x: this.playerX + Math.cos(angle) * 150, y: this.playerY + Math.sin(angle) * 150 });
+        }
+        this.bolts.push({ points: pts, color, life: 0.22 });
+        break;
+      }
+      case 'self_nova': {
+        soundEngine.playSpell(element);
+        const rad = (skill.aoeRadius ?? 125) * radiusMult;
+        this.slashes.push({ x: this.playerX, y: this.playerY, angle: 0, radius: rad, color, life: 0.26, maxLife: 0.26, fullCircle: true });
+        this.spawnParticles(this.playerX, this.playerY, color, 28, 185);
+        this.hitMonstersInRadius(this.playerX, this.playerY, rad, element, ratio, false, char);
+        this.smashPropsNear(this.playerX, this.playerY, rad, char);
+        break;
+      }
+      case 'target_rain': {
+        soundEngine.playSpell(element);
+        const rad = (skill.aoeRadius ?? 115) * radiusMult;
+        const dur = skill.duration ?? 4.5;
+        const sample = this.rollPlayerDamage(element, ratio, true, false, false, false);
+        this.zones.push({
+          id: `zn_${this.seq++}`,
+          fromPlayer: true,
+          kind: 'rain',
+          x: targetX,
+          y: targetY,
+          radius: rad,
+          element,
+          dps: sample.dmg * 2.2,
+          timer: dur,
+          maxTimer: dur,
+          tickAccum: 0,
+          color
+        });
+        break;
+      }
+      case 'beam_ray': {
+        soundEngine.playSpell(element);
+        const beams = 1 + runeProjBonus;
+        const len = (skill.aoeRadius ?? 340) * radiusMult;
+        for (let b = 0; b < beams; b++) {
+          const offset = beams === 1 ? 0 : (b - (beams - 1) / 2) * 0.16;
+          const bAng = angle + offset;
+          const endX = this.playerX + Math.cos(bAng) * len;
+          const endY = this.playerY + Math.sin(bAng) * len;
+          this.bolts.push({
+            points: [
+              { x: this.playerX, y: this.playerY },
+              { x: endX, y: endY }
+            ],
+            color,
+            life: 0.18
+          });
+          // Hit all monsters intersecting the beam segment
+          for (const m of this.monsters) {
+            if (m.hp <= 0) continue;
+            const distToLine = pointToSegmentDist(m.x, m.y, this.playerX, this.playerY, endX, endY);
+            if (distToLine <= m.tpl.radius + 18) {
+              const roll = this.rollPlayerDamage(element, ratio, false, false, false, m.tier === 'boss');
+              this.applyDamageToMonster(m, roll.dmg, roll.isCrit, element, char);
+            }
+          }
+          this.smashPropsNear((this.playerX + endX) / 2, (this.playerY + endY) / 2, 70, char);
+        }
+        break;
+      }
+      case 'summon_totem': {
+        soundEngine.playCraft();
+        // Limit to max 3 active player totems
+        const existing = this.zones.filter((z) => z.kind === 'totem');
+        if (existing.length >= 3) {
+          const oldest = existing[0];
+          this.zones = this.zones.filter((z) => z.id !== oldest.id);
+        }
+        const dur = skill.duration ?? 12;
+        const sample = this.rollPlayerDamage(element, ratio, false, false, true, false);
+        this.zones.push({
+          id: `zn_totem_${this.seq++}`,
+          fromPlayer: true,
+          kind: 'totem',
+          x: this.isWalkable(targetX, targetY, 8) ? targetX : this.playerX,
+          y: this.isWalkable(targetX, targetY, 8) ? targetY : this.playerY,
+          radius: 260,
+          element,
+          dps: sample.dmg,
+          timer: dur,
+          maxTimer: dur,
+          tickAccum: 0,
+          pullStrength: 1 + runeProjBonus, // number of shots per volley
+          color
+        });
+        break;
+      }
+      case 'blackhole_pull': {
+        soundEngine.playSpell('chaos');
+        const rad = (skill.aoeRadius ?? 150) * radiusMult;
+        const dur = skill.duration ?? 3.5;
+        const sample = this.rollPlayerDamage(element, ratio, true, false, false, false);
+        this.zones.push({
+          id: `zn_bh_${this.seq++}`,
+          fromPlayer: true,
+          kind: 'blackhole',
+          x: targetX,
+          y: targetY,
+          radius: rad,
+          element,
+          dps: sample.dmg * 1.9,
+          timer: dur,
+          maxTimer: dur,
+          tickAccum: 0,
+          pullStrength: 145,
+          color
+        });
+        break;
+      }
+      case 'aura_buff': {
+        soundEngine.playLevelUp();
+        const dur = skill.duration ?? 9;
+        if (skill.id === 'vg_warcry' || skill.id === 'vg_bloodrage') this.buffs.warcry = dur;
+        else if (skill.id === 'ar_manashield') {
+          this.buffs.manashield = dur;
+          this.shield = Math.max(this.shield, Math.round(this.stats.maxHp * 0.35));
+        } else {
+          this.buffs.windwalk = dur;
+        }
+        this.refreshStats(char);
+        const rad = (skill.aoeRadius ?? 125) * radiusMult;
+        this.slashes.push({ x: this.playerX, y: this.playerY, angle: 0, radius: rad, color, life: 0.3, maxLife: 0.3, fullCircle: true });
+        this.hitMonstersInRadius(this.playerX, this.playerY, rad, element, ratio, false, char);
+        break;
+      }
+      case 'ult_transform': {
+        soundEngine.playLegendaryDrop();
+        this.buffs.ult = skill.duration ?? 12;
+        this.shield = Math.max(this.shield, Math.round(this.stats.maxHp * 0.4));
+        this.refreshStats(char);
+        this.shakeMag = 12;
+        const rad = (skill.aoeRadius ?? 180) * radiusMult;
+        this.slashes.push({ x: this.playerX, y: this.playerY, angle: 0, radius: rad, color, life: 0.42, maxLife: 0.42, fullCircle: true });
+        this.spawnParticles(this.playerX, this.playerY, color, 42, 230);
+        this.hitMonstersInRadius(this.playerX, this.playerY, rad, element, ratio, false, char);
+        this.showBanner(`【终极奥义】${skill.name}`, '神威降临！全能力大幅超载！', color);
+        break;
+      }
+    }
+  }
+
+  private spawnPlayerProjectiles(
+    centerAngle: number,
+    count: number,
+    speed: number,
+    radius: number,
+    element: ElementType,
+    ratio: number,
+    pierce: number,
+    chain: number,
+    aoeOnHit: number,
+    color: string,
+    fullRing = false
+  ) {
+    const spread = fullRing ? (Math.PI * 2 * (count - 1)) / Math.max(1, count) : Math.min(1.15, (count - 1) * 0.14);
+    for (let i = 0; i < count; i++) {
+      const ang =
+        count === 1
+          ? centerAngle
+          : fullRing
+            ? centerAngle + (i / count) * Math.PI * 2
+            : centerAngle - spread / 2 + (spread * i) / (count - 1);
+      const roll = this.rollPlayerDamage(element, ratio, aoeOnHit > 0, false, true, false);
+      this.projectiles.push({
+        id: `prj_${this.seq++}`,
+        fromPlayer: true,
+        x: this.playerX + Math.cos(ang) * 16,
+        y: this.playerY + Math.sin(ang) * 16,
+        vx: Math.cos(ang) * speed,
+        vy: Math.sin(ang) * speed,
+        radius,
+        element,
+        damage: roll.dmg,
+        isCrit: roll.isCrit,
+        pierceLeft: pierce,
+        chainLeft: chain,
+        aoeOnHit,
+        life: 1.55,
+        color,
+        hitIds: new Set()
+      });
+    }
+  }
+
+  private hitMonstersInRadius(
+    cx: number,
+    cy: number,
+    radius: number,
+    element: ElementType,
+    ratio: number,
+    isMelee: boolean,
+    char: CharacterSave
+  ): number {
+    let hits = 0;
+    for (const m of this.monsters) {
+      if (m.hp <= 0) continue;
+      if (Math.hypot(m.x - cx, m.y - cy) <= radius + m.tpl.radius) {
+        const roll = this.rollPlayerDamage(element, ratio, true, isMelee, false, m.tier === 'boss');
+        this.applyDamageToMonster(m, roll.dmg, roll.isCrit, element, char);
+        hits++;
+      }
+    }
+    return hits;
+  }
+
+  private hitMonstersInCone(
+    cx: number,
+    cy: number,
+    angle: number,
+    radius: number,
+    halfArcRad: number,
+    element: ElementType,
+    ratio: number,
+    isMelee: boolean,
+    char: CharacterSave
+  ) {
+    for (const m of this.monsters) {
+      if (m.hp <= 0) continue;
+      const dx = m.x - cx;
+      const dy = m.y - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > radius + m.tpl.radius) continue;
+      const mAng = Math.atan2(dy, dx);
+      let diff = Math.abs(mAng - angle);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      if (diff <= halfArcRad || dist < 26) {
+        const roll = this.rollPlayerDamage(element, ratio, true, isMelee, false, m.tier === 'boss');
+        this.applyDamageToMonster(m, roll.dmg, roll.isCrit, element, char);
+      }
+    }
+  }
+
+  private smashPropsNear(cx: number, cy: number, radius: number, char: CharacterSave) {
+    for (const p of this.map.props) {
+      if ((p.kind === 'vase' || p.kind === 'crate') && !p.broken) {
+        if (Math.hypot(p.x - cx, p.y - cy) <= radius + 16) {
+          p.broken = true;
+          p.breakAnimTime = 0.25;
+          soundEngine.playHit(false);
+          this.spawnParticles(p.x, p.y, '#c9a679', 10, 95);
+          if (Math.random() < 0.55) {
+            this.dropGold(p.x, p.y, Math.round((6 + this.map.monsterLevel * 4) * (1 + this.stats.goldFind / 100)));
+          } else if (Math.random() < 0.22) {
+            this.groundLoots.push({
+              id: `loot_${this.seq++}`,
+              x: p.x,
+              y: p.y,
+              dropAnim: 1,
+              kind: Math.random() < 0.65 ? 'potion_hp' : 'potion_mp'
+            });
+          } else if (Math.random() < 0.08) {
+            this.dropRandomLoot(p.x, p.y, char, false);
+          }
+        }
+      }
+    }
+  }
+
+  private applyDamageToMonster(
+    m: MonsterEntity,
+    rawDmg: number,
+    isCrit: boolean,
+    element: ElementType,
+    char: CharacterSave,
+    isProc = false
+  ) {
+    if (m.hp <= 0) return;
+
+    if (m.shieldActiveTimer > 0 && m.tier !== 'dummy') {
+      this.addFloatingText(m.x, m.y - 22, '免疫圣盾', '#fff2b2', 0.85);
+      return;
+    }
+
+    let dmg = rawDmg;
+
+    // Shocked enemies take +25% amplified damage!
+    if (m.shockTimer > 0) dmg = Math.round(dmg * 1.25);
+
+    // Crushing blow: removes extra 4% of monster's current HP (capped for bosses)
+    if (!isProc && Math.random() < this.stats.crushingBlow) {
+      const crushCap = m.tier === 'boss' ? m.maxHp * 0.018 : m.maxHp * 0.06;
+      dmg += Math.round(Math.min(crushCap, m.hp * 0.05));
+    }
+
+    // Hell monster resistance aura mitigated by player armorPen / elePen
+    if (this.map.difficulty === 'hell' && m.tier !== 'dummy') {
+      const pen = element === 'physical' ? this.stats.armorPen : this.stats.elePen;
+      const effMonsterDR = Math.max(0, 0.28 - pen * 0.5);
+      dmg = Math.max(1, Math.round(dmg * (1 - effMonsterDR)));
+    }
+
+    // Training dummy tracking
+    if (m.tier === 'dummy') {
+      this.dummyHits.push({ time: this.totalTime, dmg });
+      this.dummyTotal += dmg;
+      if (dmg > this.dummyMaxHit) this.dummyMaxHit = dmg;
+      m.hitFlash = 0.12;
+      soundEngine.playHit(isCrit);
+      this.addFloatingText(m.x + (Math.random() - 0.5) * 20, m.y - 26, isCrit ? `${dmg}!` : `${dmg}`, isCrit ? '#ffd94d' : ELEMENT_COLORS[element], isCrit ? 1.28 : 0.95);
+      return;
+    }
+
+    m.hp -= dmg;
+    m.hitFlash = 0.11;
+    soundEngine.playHit(isCrit);
+
+    // Hitstop & micro-shake on heavy crits!
+    if (isCrit && !isProc) {
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.024);
+      this.shakeMag = Math.max(this.shakeMag, 3.5);
+    }
+
+    // Knockback slightly on non-bosses
+    if (m.tier !== 'boss' && !m.affixes.includes('juggernaut')) {
+      const kAng = Math.atan2(m.y - this.playerY, m.x - this.playerX);
+      const kx = m.x + Math.cos(kAng) * 7;
+      const ky = m.y + Math.sin(kAng) * 7;
+      if (this.isWalkable(kx, ky, 8)) {
+        m.x = kx;
+        m.y = ky;
+      }
+    }
+
+    // Status ailments: Freeze, Shock, Bleed, Poison
+    const raw = this.stats.rawMap;
+    if ((element === 'cold' || raw.freezeChance > 0) && Math.random() < (0.16 + raw.freezeChance / 100) && m.tier !== 'boss') {
+      m.frozenTimer = Math.max(m.frozenTimer, 1.6);
+    }
+    if ((element === 'lightning' || raw.shockChance > 0) && Math.random() < (0.2 + raw.shockChance / 100)) {
+      m.shockTimer = 3.5;
+    }
+    if (raw.bleedChance > 0 && Math.random() < raw.bleedChance / 100) {
+      m.bleedDps = Math.max(m.bleedDps, Math.round(dmg * 0.35));
+      m.bleedTimer = 3.5;
+    }
+    if ((element === 'poison' || raw.poisonChance > 0) && Math.random() < 0.3 + raw.poisonChance / 100) {
+      m.poisonDps = Math.max(m.poisonDps, Math.round(dmg * 0.38));
+      m.poisonTimer = 4.0;
+    }
+
+    // Player Life on Hit & Leech
+    if (!isProc) {
+      const heal = Math.round(this.stats.lifeOnHit + dmg * this.stats.lifeSteal);
+      if (heal > 0) this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+      const mLeech = Math.round(dmg * this.stats.manaSteal);
+      if (mLeech > 0 && char.classId !== 'vanguard') this.mp = Math.min(this.stats.maxMp, this.mp + mLeech);
+    }
+
+    // Vampiric / Thorns / Electrified Elite Affix Reactions
+    if (m.affixes.includes('thorns') && !isProc) {
+      this.damagePlayer(Math.round(8 + m.level * 1.4), 'physical', char);
+    }
+    if (m.affixes.includes('electrified') && !isProc && Math.random() < 0.38) {
+      const sAng = Math.random() * Math.PI * 2;
+      for (let s = 0; s < 3; s++) {
+        const a = sAng + (s * Math.PI * 2) / 3;
+        this.projectiles.push({
+          id: `eprj_${this.seq++}`,
+          fromPlayer: false,
+          x: m.x,
+          y: m.y,
+          vx: Math.cos(a) * 195,
+          vy: Math.sin(a) * 195,
+          radius: 6,
+          element: 'lightning',
+          damage: Math.round(12 + m.level * 2.8),
+          isCrit: false,
+          pierceLeft: 0,
+          chainLeft: 0,
+          aoeOnHit: 0,
+          life: 1.5,
+          color: '#ffe44d',
+          hitIds: new Set()
+        });
+      }
+    }
+
+    // Cast-on-Crit (CoC) Nova affix proc!
+    if (isCrit && !isProc && this.stats.cocNova > 0 && Math.random() < this.stats.cocNova) {
+      this.slashes.push({ x: m.x, y: m.y, angle: 0, radius: 95, color: '#63d8ff', life: 0.22, maxLife: 0.22, fullCircle: true });
+      for (const near of this.monsters) {
+        if (near.hp > 0 && Math.hypot(near.x - m.x, near.y - m.y) <= 105) {
+          this.applyDamageToMonster(near, Math.round(dmg * 0.55), false, 'lightning', char, true);
+        }
+      }
+    }
+
+    // Culling Strike check (< cullThreshold HP instant execution!)
+    if (m.hp > 0 && this.stats.cullThreshold > 0) {
+      const cap = m.tier === 'boss' ? this.stats.cullThreshold * 0.5 : this.stats.cullThreshold;
+      if (m.hp / m.maxHp <= cap) {
+        m.hp = 0;
+        this.addFloatingText(m.x, m.y - 34, '★ 处决斩杀!', '#ff4dff', 1.35);
+      }
+    }
+
+    this.addFloatingText(
+      m.x + (Math.random() - 0.5) * 18,
+      m.y - 22,
+      isCrit ? `${dmg}!` : `${dmg}`,
+      isCrit ? '#ffd94d' : ELEMENT_COLORS[element],
+      isCrit ? 1.32 : 0.95
+    );
+    this.spawnParticles(m.x, m.y, isCrit ? '#ffd94d' : '#d62828', isCrit ? 9 : 4, 85);
+
+    if (m.hp <= 0) {
+      this.handleMonsterDeath(m, char);
+    }
+  }
+
+  private handleMonsterDeath(m: MonsterEntity, char: CharacterSave) {
+    m.hp = 0;
+    this.bloodDecals.push({ x: m.x, y: m.y + 6, color: 'rgba(115, 18, 24, 0.55)', size: 10 + Math.random() * 8 });
+    if (this.bloodDecals.length > 140) this.bloodDecals.shift();
+    this.spawnParticles(m.x, m.y, '#b81d24', 14, 130);
+
+    // Life & Mana on Kill
+    if (this.stats.lifeOnKill > 0) this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.lifeOnKill);
+    if (this.stats.manaOnKill > 0) this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.manaOnKill);
+
+    // Cursed chest kill counter
+    for (const p of this.map.props) {
+      if (p.kind === 'cursed_chest' && p.curseTimer !== undefined && !p.opened) {
+        p.curseKills = (p.curseKills ?? 0) + 1;
+        if (p.curseKills >= (p.curseTargetKills ?? 12)) {
+          p.opened = true;
+          p.curseTimer = undefined;
+          soundEngine.playLegendaryDrop();
+          this.showBanner('诅咒试炼大获全胜！', '璀璨黄金战利品已喷涌而出！', '#ffd700');
+          this.spawnChestRewards(p.x, p.y, char, 4, true);
+        }
+      }
+    }
+
+    // Corpse Explosion affix / Occultist proc!
+    if (this.stats.corpseExplode > 0 && Math.random() < this.stats.corpseExplode) {
+      const ceDmg = Math.round(m.maxHp * 0.14 + this.stats.sheetDps * 0.8);
+      this.slashes.push({ x: m.x, y: m.y, angle: 0, radius: 105, color: '#ff4d29', life: 0.25, maxLife: 0.25, fullCircle: true });
+      soundEngine.playHeavySlam();
+      for (const other of this.monsters) {
+        if (other.hp > 0 && Math.hypot(other.x - m.x, other.y - m.y) <= 110) {
+          this.applyDamageToMonster(other, ceDmg, false, 'fire', char, true);
+        }
+      }
+    }
+
+    // Molten Elite Death Bomb (telegraphed 1.2s fiery delayed explosion!)
+    if (m.affixes.includes('molten')) {
+      this.zones.push({
+        id: `zn_molt_${this.seq++}`,
+        fromPlayer: false,
+        kind: 'enemy_molten_bomb',
+        x: m.x,
+        y: m.y,
+        radius: 74,
+        element: 'fire',
+        dps: Math.round(35 + m.level * 7.5),
+        timer: 1.25,
+        maxTimer: 1.25,
+        tickAccum: 0,
+        color: '#ff4d1a'
+      });
+    }
+
+    // Splitting Elite Affix
+    if (m.affixes.includes('splitting') && m.tier !== 'boss') {
+      for (let s = 0; s < 2; s++) {
+        this.monsters.push({
+          ...m,
+          id: `mob_split_${this.seq++}`,
+          name: `分裂体 · ${m.tpl.name}`,
+          x: m.x + (s === 0 ? -18 : 18),
+          y: m.y,
+          hp: Math.round(m.maxHp * 0.32),
+          maxHp: Math.round(m.maxHp * 0.32),
+          tier: 'normal',
+          affixes: [],
+          hitFlash: 0
+        });
+      }
+    }
+
+    // Grant XP (scaled along our 70-hour Lv.1..100 curve!)
+    const rawXp = (15 + Math.pow(m.level, 1.82) * 3.1) * m.tpl.xpMult * (m.tier === 'boss' ? 1 : m.tier === 'rare' ? 3.4 : m.tier === 'champion' ? 2.0 : 1);
+    const diffMult = xpLevelDiffMultiplier(char.level, m.level);
+    const gainedXp = Math.max(1, Math.round(rawXp * diffMult));
+
+    // Drops!
+    const quantMult = 1 + (this.map.mapModifiers?.quantBonus ?? 0) / 100;
+    if (Math.random() < 0.58 * quantMult || m.tier !== 'normal') {
+      const gold = Math.round((5 + m.level * 3.8) * (m.tier === 'boss' ? 8 : m.tier === 'rare' ? 3.5 : 1) * (1 + this.stats.goldFind / 100));
+      this.dropGold(m.x, m.y, gold);
+    }
+
+    if (Math.random() < 0.16 || m.tier === 'boss') {
+      this.groundLoots.push({
+        id: `loot_${this.seq++}`,
+        x: m.x + (Math.random() - 0.5) * 28,
+        y: m.y + (Math.random() - 0.5) * 28,
+        dropAnim: 1,
+        kind: Math.random() < 0.55 ? 'potion_hp' : 'potion_mp'
+      });
+    }
+
+    const equipDropChance =
+      m.tier === 'boss' ? 1.0 : m.tier === 'rare' ? 0.92 : m.tier === 'champion' ? 0.48 : 0.15 * quantMult;
+    const dropRolls = m.tier === 'boss' ? 3 : m.tier === 'rare' ? 2 : 1;
+
+    for (let r = 0; r < dropRolls; r++) {
+      if (Math.random() < equipDropChance) {
+        this.dropRandomLoot(m.x + (Math.random() - 0.5) * 44, m.y + (Math.random() - 0.5) * 44, char, m.tier === 'boss');
+      }
+    }
+
+    // Drop Crafting Currencies & Runes/Gems!
+    if (m.tier !== 'normal' || Math.random() < 0.08 * quantMult) {
+      const curPool: CurrencyId[] =
+        m.level >= 55
+          ? ['dust', 'transmute', 'augment', 'regal', 'chaos', 'exalt', 'divine', 'vaal']
+          : m.level >= 25
+            ? ['dust', 'transmute', 'augment', 'regal', 'chaos']
+            : ['dust', 'transmute', 'augment', 'regal'];
+      const weights =
+        m.level >= 55 ? [34, 18, 15, 11, 11, 4, 4, 3] : m.level >= 25 ? [40, 22, 18, 12, 8] : [48, 24, 18, 10];
+      const totalW = weights.reduce((a, b) => a + b, 0);
+      let pickW = Math.random() * totalW;
+      let chosenCur: CurrencyId = 'dust';
+      for (let idx = 0; idx < curPool.length; idx++) {
+        pickW -= weights[idx];
+        if (pickW <= 0) {
+          chosenCur = curPool[idx];
+          break;
+        }
+      }
+      this.groundLoots.push({
+        id: `loot_${this.seq++}`,
+        x: m.x + (Math.random() - 0.5) * 38,
+        y: m.y + (Math.random() - 0.5) * 38,
+        dropAnim: 1,
+        kind: 'currency',
+        currencyId: chosenCur,
+        currencyAmount: chosenCur === 'dust' ? 4 + Math.floor(m.level * 0.35) : 1
+      });
+    }
+
+    // Socketable Rune (#01~#24) or Gem drop!
+    const runeChance = (m.tier === 'boss' ? 0.85 : m.tier === 'rare' ? 0.38 : 0.055) * (1 + this.stats.runeFind / 100);
+    if (Math.random() < runeChance) {
+      const sock = rollRuneOrGemDrop(m.level, this.stats.runeFind);
+      soundEngine.playRuneDrop();
+      this.groundLoots.push({
+        id: `loot_${this.seq++}`,
+        x: m.x + (Math.random() - 0.5) * 42,
+        y: m.y + (Math.random() - 0.5) * 42,
+        dropAnim: 1,
+        kind: 'socketable',
+        socketable: sock
+      });
+    }
+
+    // Boss special drops: Abyssal Atlas Map Stones (in Hell / Maps) + Apostle Keys + Lv.100 Pinnacle Victory!
+    if (m.tier === 'boss') {
+      if (this.map.difficulty === 'hell' || this.map.mapTier) {
+        const nextTier = Math.min(16, Math.max(1, (this.map.mapTier ?? 0) + (Math.random() < 0.65 ? 1 : 0)));
+        const mapStone = generateMapStone(nextTier);
+        this.groundLoots.push({
+          id: `loot_${this.seq++}`,
+          x: m.x + 24,
+          y: m.y - 16,
+          dropAnim: 1,
+          kind: 'equip',
+          equip: mapStone
+        });
+      }
+      if (m.tpl.apostleKeyDrop) {
+        soundEngine.playLegendaryDrop();
+        this.groundLoots.push({
+          id: `loot_${this.seq++}`,
+          x: m.x,
+          y: m.y,
+          dropAnim: 1,
+          kind: 'apostle_key',
+          apostleKey: m.tpl.apostleKeyDrop
+        });
+      }
+      if (m.tpl.id === 'uber_azathoth') {
+        soundEngine.playLegendaryDrop();
+        this.showBanner('★ 弑神壮举 · 真结局通关 ★', '你已击败 Lv.100 原初虚空真神·阿撒托斯，加冕深渊永恒霸主！', '#ffd700');
+      } else {
+        this.showBanner(`首领讨伐成功：${m.name}`, '前往本层传送裂隙可深入下一层或凯旋回城！', '#7dff9e');
+      }
+    }
+
+    // Persist XP, kills, pity counter & unlocks into AccountSaveState!
+    this.onMutateAccount((prev) => {
+      const chars = prev.characters.map((c) => {
+        if (c.id !== prev.activeCharId) return c;
+        let level = c.level;
+        let xp = c.xp + gainedXp;
+        let statPoints = c.statPoints;
+        let skillPoints = c.skillPoints;
+        let passivePoints = c.passivePoints;
+        let leveledUp = false;
+
+        while (level < 100 && xp >= xpRequiredForLevel(level)) {
+          xp -= xpRequiredForLevel(level);
+          level++;
+          statPoints += 5;
+          skillPoints += 1;
+          passivePoints += 1;
+          leveledUp = true;
+        }
+
+        if (leveledUp) {
+          soundEngine.playLevelUp();
+          this.hp = this.stats.maxHp;
+          this.mp = this.stats.maxMp;
+          this.showBanner(`等级提升！Lv.${level}`, '获得 +5 属性点、+1 技能专精点、+1 星盘天赋点！', '#ffe066');
+        }
+
+        const nextAtlas =
+          m.tier === 'boss' && (this.map.difficulty === 'hell' && this.map.globalFloor === 25)
+            ? Math.max(1, c.highestAtlasTier)
+            : m.tier === 'boss' && this.map.mapTier && this.map.mapTier < 16
+              ? Math.max(c.highestAtlasTier, this.map.mapTier + 1)
+              : c.highestAtlasTier;
+
+        return {
+          ...c,
+          level,
+          xp,
+          statPoints,
+          skillPoints,
+          passivePoints,
+          kills: c.kills + 1,
+          bossKills: c.bossKills + (m.tier === 'boss' ? 1 : 0),
+          pityCounter: c.pityCounter + (m.tier !== 'normal' ? 1 : 0),
+          highestAtlasTier: nextAtlas,
+          pinnacleCleared: c.pinnacleCleared || m.tpl.id === 'uber_azathoth'
+        };
+      });
+      return { ...prev, characters: chars };
+    });
+  }
+
+  private dropGold(x: number, y: number, amount: number) {
+    this.groundLoots.push({
+      id: `loot_${this.seq++}`,
+      x,
+      y,
+      dropAnim: 1,
+      kind: 'gold',
+      goldAmount: Math.max(1, amount)
+    });
+  }
+
+  private dropRandomLoot(x: number, y: number, char: CharacterSave, isBoss: boolean) {
+    const effMf = this.stats.magicFind + (this.map.mapModifiers?.rarityBonus ?? 0) + (isBoss ? 85 : 0);
+    const pityTriggered = char.pityCounter >= 16;
+    const item = generateEquipment({
+      iLvl: this.map.monsterLevel + (isBoss ? 2 : 0),
+      classId: char.classId,
+      magicFind: effMf,
+      pityBoost: pityTriggered
+    });
+
+    if (item.rarity === 'legendary' || item.rarity === 'set') {
+      soundEngine.playLegendaryDrop();
+      this.onMutateAccount((prev) => ({
+        ...prev,
+        characters: prev.characters.map((c) => (c.id === prev.activeCharId ? { ...c, pityCounter: 0 } : c))
+      }));
+    }
+
+    this.groundLoots.push({
+      id: `loot_${this.seq++}`,
+      x,
+      y,
+      dropAnim: 1,
+      kind: 'equip',
+      equip: item
+    });
+  }
+
+  private spawnChestRewards(x: number, y: number, char: CharacterSave, count: number, highGrade: boolean) {
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2;
+      const item = generateEquipment({
+        iLvl: this.map.monsterLevel + (highGrade ? 3 : 1),
+        classId: char.classId,
+        magicFind: this.stats.magicFind + (highGrade ? 180 : 45),
+        forceRarity: highGrade && i === 0 ? (Math.random() < 0.45 ? 'legendary' : 'rare') : undefined
+      });
+      if (item.rarity === 'legendary' || item.rarity === 'set') soundEngine.playLegendaryDrop();
+      this.groundLoots.push({
+        id: `loot_${this.seq++}`,
+        x: x + Math.cos(ang) * 28,
+        y: y + Math.sin(ang) * 28,
+        dropAnim: 1,
+        kind: 'equip',
+        equip: item
+      });
+    }
+    this.dropGold(x, y + 20, Math.round((25 + this.map.monsterLevel * 12) * (1 + this.stats.goldFind / 100)));
+  }
+
+  public pickupLoot(lootId: string): boolean {
+    const idx = this.groundLoots.findIndex((l) => l.id === lootId);
+    if (idx === -1) return false;
+    const loot = this.groundLoots[idx];
+
+    if (loot.kind === 'gold') {
+      soundEngine.playCoin();
+      const amt = loot.goldAmount ?? 10;
+      this.addFloatingText(this.playerX, this.playerY - 24, `+${amt} 金币`, '#ffd859', 0.9);
+      this.groundLoots.splice(idx, 1);
+      this.onMutateAccount((prev) => ({
+        ...prev,
+        characters: prev.characters.map((c) => (c.id === prev.activeCharId ? { ...c, gold: c.gold + amt } : c))
+      }));
+      return true;
+    }
+
+    if (loot.kind === 'potion_hp') {
+      if (this.hpFlasks >= 7) return false;
+      this.hpFlasks++;
+      soundEngine.playPotion();
+      this.groundLoots.splice(idx, 1);
+      return true;
+    }
+
+    if (loot.kind === 'potion_mp') {
+      if (this.mpFlasks >= 7) return false;
+      this.mpFlasks++;
+      soundEngine.playPotion();
+      this.groundLoots.splice(idx, 1);
+      return true;
+    }
+
+    if (loot.kind === 'currency' && loot.currencyId) {
+      soundEngine.playCoin();
+      const cid = loot.currencyId;
+      const amt = loot.currencyAmount ?? 1;
+      this.addFloatingText(this.playerX, this.playerY - 28, `+${amt} ${CURRENCY_DEFS[cid].name}`, CURRENCY_DEFS[cid].color, 1.0);
+      this.groundLoots.splice(idx, 1);
+      this.onMutateAccount((prev) => ({
+        ...prev,
+        currencies: { ...prev.currencies, [cid]: (prev.currencies[cid] ?? 0) + amt }
+      }));
+      return true;
+    }
+
+    if (loot.kind === 'apostle_key' && loot.apostleKey) {
+      soundEngine.playLegendaryDrop();
+      const kid = loot.apostleKey;
+      this.addFloatingText(this.playerX, this.playerY - 34, `★ 获得深渊使徒神钥！`, '#ff59ff', 1.25);
+      this.groundLoots.splice(idx, 1);
+      this.onMutateAccount((prev) => ({
+        ...prev,
+        apostleKeys: { ...prev.apostleKeys, [kid]: (prev.apostleKeys[kid] ?? 0) + 1 }
+      }));
+      return true;
+    }
+
+    if (loot.kind === 'socketable' && loot.socketable) {
+      soundEngine.playRuneDrop();
+      const sock = loot.socketable;
+      this.addFloatingText(this.playerX, this.playerY - 28, `拾取 ${sock.name}`, '#ffa64d', 1.05);
+      this.groundLoots.splice(idx, 1);
+      this.onMutateAccount((prev) => ({
+        ...prev,
+        characters: prev.characters.map((c) =>
+          c.id === prev.activeCharId ? { ...c, socketablesBag: [...c.socketablesBag, sock] } : c
+        )
+      }));
+      return true;
+    }
+
+    if (loot.kind === 'equip' && loot.equip) {
+      let picked = false;
+      const eq = loot.equip;
+      this.onMutateAccount((prev) => {
+        const active = prev.characters.find((c) => c.id === prev.activeCharId);
+        if (!active || active.inventory.length >= 40) return prev;
+        picked = true;
+        const nextUniques =
+          eq.uniqueId && !prev.discoveredUniques.includes(eq.uniqueId)
+            ? [...prev.discoveredUniques, eq.uniqueId]
+            : prev.discoveredUniques;
+        return {
+          ...prev,
+          discoveredUniques: nextUniques,
+          characters: prev.characters.map((c) => (c.id === prev.activeCharId ? { ...c, inventory: [...c.inventory, eq] } : c))
+        };
+      });
+      if (picked) {
+        soundEngine.playCoin();
+        this.groundLoots.splice(idx, 1);
+        return true;
+      } else {
+        this.addFloatingText(this.playerX, this.playerY - 30, '背包已满 (40/40)！', '#ff5e5e', 1.0);
+      }
+    }
+    return false;
+  }
+
+  private damagePlayer(rawIncoming: number, element: ElementType, char: CharacterSave, attacker?: MonsterEntity) {
+    if (this.iframeTimer > 0 || this.hp <= 0) return;
+
+    // Evasion & Block rolls
+    if (element === 'physical' && Math.random() < this.stats.evadeChance) {
+      this.addFloatingText(this.playerX, this.playerY - 24, '闪避', '#99e6ff', 0.85);
+      return;
+    }
+    const blk = element === 'physical' ? this.stats.blockChance : this.stats.spellBlock;
+    if (Math.random() < blk) {
+      this.addFloatingText(this.playerX, this.playerY - 24, '格挡!', '#ffd280', 0.9);
+      return;
+    }
+
+    let mitigated = rawIncoming;
+    if (element === 'physical') {
+      const mLvl = attacker?.level ?? this.map.monsterLevel;
+      const dr = this.stats.armor / (this.stats.armor + 50 * Math.max(1, mLvl));
+      mitigated *= 1 - dr;
+    } else {
+      const res =
+        element === 'fire'
+          ? this.stats.fireRes
+          : element === 'cold'
+            ? this.stats.coldRes
+            : element === 'lightning'
+              ? this.stats.lightRes
+              : this.stats.chaosRes;
+      mitigated *= 1 - res / 100;
+    }
+
+    let finalDmg = Math.max(1, Math.round(mitigated));
+
+    // Vanguard gains Rage when hit!
+    if (char.classId === 'vanguard') {
+      this.mp = Math.min(this.stats.maxMp, this.mp + 6);
+    }
+
+    // Thorns return damage
+    if (attacker && this.stats.thorns > 0) {
+      this.applyDamageToMonster(attacker, this.stats.thorns, false, 'physical', char, true);
+    }
+
+    // Cast-when-Damage-Taken (CWDT) Frost Nova proc!
+    if (this.stats.cwdtNova > 0 && Math.random() < this.stats.cwdtNova) {
+      this.slashes.push({ x: this.playerX, y: this.playerY, angle: 0, radius: 120, color: '#63d8ff', life: 0.25, maxLife: 0.25, fullCircle: true });
+      for (const m of this.monsters) {
+        if (m.hp > 0 && Math.hypot(m.x - this.playerX, m.y - this.playerY) <= 125) {
+          if (m.tier !== 'boss') m.frozenTimer = Math.max(m.frozenTimer, 1.5);
+          this.applyDamageToMonster(m, Math.round(this.stats.sheetDps * 0.65), false, 'cold', char, true);
+        }
+      }
+    }
+
+    // Vampiric enemy heals on hit
+    if (attacker && attacker.affixes.includes('vampiric')) {
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + finalDmg * 3);
+    }
+
+    // Absorb with Shield first
+    if (this.shield > 0) {
+      const absorbed = Math.min(this.shield, finalDmg);
+      this.shield -= absorbed;
+      finalDmg -= absorbed;
+    }
+
+    if (finalDmg > 0) {
+      this.hp -= finalDmg;
+      soundEngine.playPlayerHurt();
+      this.shakeMag = Math.max(this.shakeMag, 5);
+      this.addFloatingText(this.playerX, this.playerY - 26, `-${finalDmg}`, '#ff3b3b', 1.1);
+    }
+
+    if (this.hp <= 0) {
+      this.handlePlayerDeath(char);
+    }
+  }
+
+  private handlePlayerDeath(char: CharacterSave) {
+    if (char.hardcore) {
+      this.onMutateAccount((prev) => ({
+        ...prev,
+        characters: prev.characters.map((c) => (c.id === prev.activeCharId ? { ...c, dead: true } : c))
+      }));
+      this.showBanner('【专家模式陨落】英魂永逝', '硬核一命角色已载入英灵殿，请在角色列表切换或新建英雄', '#ff2b2b');
+      return;
+    }
+
+    // Softcore: Apply Nightmare (-5%) / Hell (-10%) current-level XP bar penalty (never de-levels!) and revive in town/checkpoint!
+    const pen = getDifficultyPenalty(this.map.difficulty).deathXpLossPct;
+    const lostGold = Math.round(char.gold * 0.08);
+    this.onMutateAccount((prev) => ({
+      ...prev,
+      characters: prev.characters.map((c) => {
+        if (c.id !== prev.activeCharId) return c;
+        const lossXp = Math.round(xpRequiredForLevel(c.level) * pen);
+        return {
+          ...c,
+          xp: Math.max(0, c.xp - lossXp),
+          gold: Math.max(0, c.gold - lostGold)
+        };
+      })
+    }));
+
+    this.hp = this.stats.maxHp;
+    this.mp = char.classId === 'vanguard' ? 20 : this.stats.maxMp;
+    this.iframeTimer = 2.5;
+    this.playerX = this.map.spawnX;
+    this.playerY = this.map.spawnY;
+    updateFOV(this.map, this.playerX, this.playerY, 11);
+    this.showBanner(
+      '重伤撤回起点',
+      pen > 0 ? `损失 ${Math.round(pen * 100)}% 当前等级经验槽与 ${lostGold} 金币（装备100%保留）` : `损失 ${lostGold} 金币，装备与战利品完好保留`,
+      '#ff6e6e'
+    );
+  }
+
+  public update(dt: number, char: CharacterSave, canvasW: number, canvasH: number) {
+    if (char.dead) return;
+    const clampedDt = Math.min(0.05, dt);
+    this.totalTime += clampedDt;
+
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer -= clampedDt;
+      return;
+    }
+
+    // Cooldowns & Buff timers
+    if (this.dashCd > 0) this.dashCd = Math.max(0, this.dashCd - clampedDt);
+    if (this.iframeTimer > 0) this.iframeTimer = Math.max(0, this.iframeTimer - clampedDt);
+    if (this.swingAnim > 0) this.swingAnim = Math.max(0, this.swingAnim - clampedDt);
+    if (this.shakeMag > 0) this.shakeMag = Math.max(0, this.shakeMag - clampedDt * 24);
+    if (this.bannerMsg) {
+      this.bannerMsg.timer -= clampedDt;
+      if (this.bannerMsg.timer <= 0) this.bannerMsg = null;
+    }
+
+    for (const k of Object.keys(this.skillCds)) {
+      if (this.skillCds[k] > 0) this.skillCds[k] = Math.max(0, this.skillCds[k] - clampedDt);
+    }
+
+    let buffExpired = false;
+    for (const bk of Object.keys(this.buffs) as (keyof typeof this.buffs)[]) {
+      if (this.buffs[bk] > 0) {
+        this.buffs[bk] = Math.max(0, this.buffs[bk] - clampedDt);
+        if (this.buffs[bk] === 0) buffExpired = true;
+      }
+    }
+    if (buffExpired) this.refreshStats(char);
+
+    // Passive HP & Resource Regen (Town fountain heals rapidly!)
+    const townMult = this.map.isTown ? 12 : 1;
+    this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.hpRegen * townMult * clampedDt);
+    if (char.classId === 'vanguard') {
+      // Rage slowly decays when out of combat, or stays steady during Avatar Ult
+      if (this.buffs.ult > 0) this.mp = Math.min(this.stats.maxMp, this.mp + 15 * clampedDt);
+      else if (!this.mouseLeftDown && !this.mouseRightDown) this.mp = Math.max(0, this.mp - 2.2 * clampedDt);
+    } else {
+      this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.mpRegen * townMult * clampedDt);
+    }
+
+    // Player Movement (WASD / Arrow keys + Dash burst)
+    const worldMouseX = this.cameraX - canvasW / 2 + this.mouseScreenX;
+    const worldMouseY = this.cameraY - canvasH / 2 + this.mouseScreenY;
+    this.aimAngle = Math.atan2(worldMouseY - this.playerY, worldMouseX - this.playerX);
+    this.updateFacingFromAngle(this.aimAngle);
+
+    if (this.dashTimer > 0) {
+      this.dashTimer -= clampedDt;
+      const nx = this.playerX + this.dashVx * clampedDt;
+      const ny = this.playerY + this.dashVy * clampedDt;
+      if (this.isWalkable(nx, this.playerY, 10)) this.playerX = nx;
+      if (this.isWalkable(this.playerX, ny, 10)) this.playerY = ny;
+      this.afterimages.push({ x: this.playerX, y: this.playerY, life: 0.18 });
+      updateFOV(this.map, this.playerX, this.playerY, 11);
+    } else {
+      let mx = 0;
+      let my = 0;
+      if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) my -= 1;
+      if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) my += 1;
+      if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) mx -= 1;
+      if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) mx += 1;
+
+      if (mx !== 0 || my !== 0) {
+        const len = Math.hypot(mx, my);
+        const speed = 158 * this.stats.moveSpeedMult;
+        const nx = this.playerX + (mx / len) * speed * clampedDt;
+        const ny = this.playerY + (my / len) * speed * clampedDt;
+        if (this.isWalkable(nx, this.playerY, 10)) this.playerX = nx;
+        if (this.isWalkable(this.playerX, ny, 10)) this.playerY = ny;
+        this.isMoving = true;
+        this.playerAnimTime += clampedDt * 9;
+        updateFOV(this.map, this.playerX, this.playerY, 11);
+      } else {
+        this.isMoving = false;
+        this.playerAnimTime += clampedDt * 4;
+      }
+    }
+
+    // Environmental hazard tile tick
+    const ptx = Math.floor(this.playerX / TILE_SIZE);
+    const pty = Math.floor(this.playerY / TILE_SIZE);
+    if (this.map.tiles[pty]?.[ptx] === 'hazard' && Math.random() < clampedDt * 2.5) {
+      const hazElem: ElementType = this.map.biome === 'magma' ? 'fire' : this.map.biome === 'glacier' ? 'cold' : 'poison';
+      this.damagePlayer(Math.round(8 + this.map.monsterLevel * 1.8), hazElem, char);
+    }
+
+    // Continuous Hold-to-Attack / Channeling on LMB (Slot 0) & RMB (Slot 1)
+    if (this.mouseLeftDown) {
+      this.castSkillSlot(0, char, worldMouseX, worldMouseY);
+    }
+    if (this.mouseRightDown) {
+      this.castSkillSlot(1, char, worldMouseX, worldMouseY);
+    }
+
+    // Magnetic Auto-Pickup for Gold, Potions, and Crafting Currencies!
+    for (let i = this.groundLoots.length - 1; i >= 0; i--) {
+      const l = this.groundLoots[i];
+      if (l.dropAnim > 0) l.dropAnim = Math.max(0, l.dropAnim - clampedDt * 4);
+      const dist = Math.hypot(l.x - this.playerX, l.y - this.playerY);
+      if (l.kind === 'gold' || l.kind === 'currency' || l.kind === 'potion_hp' || l.kind === 'potion_mp') {
+        if (dist < 105) {
+          l.x += ((this.playerX - l.x) / Math.max(1, dist)) * 320 * clampedDt;
+          l.y += ((this.playerY - l.y) / Math.max(1, dist)) * 320 * clampedDt;
+        }
+        if (dist < 24) {
+          this.pickupLoot(l.id);
+        }
+      }
+    }
+
+    // Update Cursed Chest Timers & Break Animations
+    for (const p of this.map.props) {
+      if (p.breakAnimTime > 0) p.breakAnimTime = Math.max(0, p.breakAnimTime - clampedDt);
+      if (p.kind === 'cursed_chest' && p.curseTimer !== undefined && !p.opened) {
+        p.curseTimer -= clampedDt;
+        if (Math.random() < clampedDt * 0.45) {
+          this.spawnCursedWave(p.x, p.y, 2);
+        }
+        if (p.curseTimer <= 0) {
+          p.opened = true;
+          p.curseTimer = undefined;
+          this.spawnChestRewards(p.x, p.y, char, 1, false);
+          this.showBanner('诅咒试炼超时', '宝箱仅掉落基础奖励', '#d99b66');
+        }
+      }
+    }
+
+    // Update Monsters AI & Elite Affixes
+    this.updateMonsters(clampedDt, char);
+
+    // Update Projectiles & Ground Zones
+    this.updateProjectiles(clampedDt, char);
+    this.updateZones(clampedDt, char);
+
+    // Update Visual FX
+    this.slashes = this.slashes.filter((s) => (s.life -= clampedDt) > 0);
+    this.bolts = this.bolts.filter((b) => (b.life -= clampedDt) > 0);
+    this.afterimages = this.afterimages.filter((a) => (a.life -= clampedDt) > 0);
+    for (const pt of this.particles) {
+      pt.x += pt.vx * clampedDt;
+      pt.y += pt.vy * clampedDt;
+      if (pt.gravity) pt.vy += pt.gravity * clampedDt;
+      pt.life -= clampedDt;
+    }
+    this.particles = this.particles.filter((p) => p.life > 0);
+
+    for (const ft of this.floatingTexts) {
+      ft.y += ft.vy * clampedDt;
+      ft.life -= clampedDt;
+    }
+    this.floatingTexts = this.floatingTexts.filter((f) => f.life > 0);
+
+    // Smooth camera tracking
+    this.cameraX += (this.playerX - this.cameraX) * Math.min(1, clampedDt * 11);
+    this.cameraY += (this.playerY - this.cameraY) * Math.min(1, clampedDt * 11);
+  }
+
+  private updateMonsters(dt: number, char: CharacterSave) {
+    const mDmgScale =
+      (9 + this.map.monsterLevel * 3.1 + Math.pow(this.map.monsterLevel, 1.52) * 0.42) *
+      (this.map.mapModifiers?.monsterDmgMult ?? 1);
+
+    for (const m of this.monsters) {
+      if (m.hp <= 0) continue;
+      if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
+      if (m.shockTimer > 0) m.shockTimer = Math.max(0, m.shockTimer - dt);
+      if (m.shieldActiveTimer > 0) m.shieldActiveTimer = Math.max(0, m.shieldActiveTimer - dt);
+
+      // DoTs (Bleed & Poison)
+      if (m.bleedTimer > 0) {
+        m.bleedTimer -= dt;
+        m.hp -= m.bleedDps * dt;
+        if (m.hp <= 0) {
+          this.handleMonsterDeath(m, char);
+          continue;
+        }
+      }
+      if (m.poisonTimer > 0) {
+        m.poisonTimer -= dt;
+        m.hp -= m.poisonDps * dt;
+        if (m.hp <= 0) {
+          this.handleMonsterDeath(m, char);
+          continue;
+        }
+      }
+
+      if (m.tier === 'dummy') continue;
+
+      if (m.frozenTimer > 0) {
+        m.frozenTimer -= dt;
+        if (!this.stats.freezeImmune || m.tier !== 'boss') continue;
+      }
+
+      const dx = this.playerX - m.x;
+      const dy = this.playerY - m.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 560) continue; // Hibernate off-screen distant rooms
+
+      m.animTime += dt * (m.affixes.includes('fast') ? 12 : 8);
+      m.facingLeft = dx < 0;
+
+      // Elite Affix Periodic Abilities
+      m.specialCd -= dt;
+      if (m.affixes.includes('arcane')) {
+        m.arcaneAngle += dt * 1.35;
+        // Check rotating purple arcane laser collision!
+        const beamLen = 145;
+        const bx = m.x + Math.cos(m.arcaneAngle) * beamLen;
+        const by = m.y + Math.sin(m.arcaneAngle) * beamLen;
+        if (pointToSegmentDist(this.playerX, this.playerY, m.x, m.y, bx, by) < 14) {
+          this.damagePlayer(Math.round(mDmgScale * 0.45), 'chaos', char, m);
+        }
+      }
+
+      if (m.specialCd <= 0) {
+        m.specialCd = m.tier === 'boss' ? 3.4 : 4.8;
+        if (m.affixes.includes('frozen') && dist < 290) {
+          // Telegraphed delayed ice bomb at player's feet!
+          this.zones.push({
+            id: `zn_efrz_${this.seq++}`,
+            fromPlayer: false,
+            kind: 'enemy_freeze_bomb',
+            x: this.playerX,
+            y: this.playerY,
+            radius: 68,
+            element: 'cold',
+            dps: Math.round(mDmgScale * 1.45),
+            timer: 1.35,
+            maxTimer: 1.35,
+            tickAccum: 0,
+            color: '#4dd2ff'
+          });
+        }
+        if (m.affixes.includes('shielding')) {
+          m.shieldActiveTimer = 2.0;
+        }
+        if (m.affixes.includes('plagued')) {
+          this.zones.push({
+            id: `zn_eplg_${this.seq++}`,
+            fromPlayer: false,
+            kind: 'enemy_plague',
+            x: m.x,
+            y: m.y,
+            radius: 64,
+            element: 'poison',
+            dps: Math.round(mDmgScale * 0.7),
+            timer: 4.5,
+            maxTimer: 4.5,
+            tickAccum: 0,
+            color: '#5ce646'
+          });
+        }
+        if (m.affixes.includes('vortex') && dist < 260 && dist > 60) {
+          const pullX = this.playerX - (dx / dist) * 65;
+          const pullY = this.playerY - (dy / dist) * 65;
+          if (this.isWalkable(pullX, pullY, 10)) {
+            this.playerX = pullX;
+            this.playerY = pullY;
+            this.addFloatingText(this.playerX, this.playerY - 28, '引力拉扯!', '#b678ff', 0.9);
+          }
+        }
+
+        // Boss Signature Multi-Phase Mechanics (Telegraphed Slam & Spiral Bullet Hell!)
+        if (m.tier === 'boss' && !m.telegraph) {
+          const useSpiral = Math.random() < 0.5;
+          m.telegraph = {
+            kind: useSpiral ? 'spiral' : 'slam',
+            x: useSpiral ? m.x : this.playerX,
+            y: useSpiral ? m.y : this.playerY,
+            radius: useSpiral ? 180 : 108,
+            timer: 1.15,
+            maxTimer: 1.15
+          };
+        }
+      }
+
+      // Resolve Boss Telegraph
+      if (m.telegraph) {
+        m.telegraph.timer -= dt;
+        if (m.telegraph.timer <= 0) {
+          const tg = m.telegraph;
+          m.telegraph = undefined;
+          if (tg.kind === 'slam') {
+            soundEngine.playHeavySlam();
+            this.shakeMag = Math.max(this.shakeMag, 7);
+            this.slashes.push({ x: tg.x, y: tg.y, angle: 0, radius: tg.radius, color: '#ff3b3b', life: 0.25, maxLife: 0.25, fullCircle: true });
+            if (Math.hypot(this.playerX - tg.x, this.playerY - tg.y) <= tg.radius) {
+              this.damagePlayer(Math.round(mDmgScale * m.tpl.dmgMult * 1.45), m.tpl.element, char, m);
+            }
+          } else {
+            // Spiral bullet ring!
+            const bullets = m.tpl.id === 'uber_azathoth' ? 16 : 10;
+            for (let b = 0; b < bullets; b++) {
+              const ba = (b / bullets) * Math.PI * 2 + this.totalTime;
+              this.projectiles.push({
+                id: `bprj_${this.seq++}`,
+                fromPlayer: false,
+                x: m.x,
+                y: m.y,
+                vx: Math.cos(ba) * 210,
+                vy: Math.sin(ba) * 210,
+                radius: 8,
+                element: m.tpl.element,
+                damage: Math.round(mDmgScale * m.tpl.dmgMult * 0.9),
+                isCrit: false,
+                pierceLeft: 0,
+                chainLeft: 0,
+                aoeOnHit: 0,
+                life: 2.6,
+                color: m.tpl.projectileColor ?? '#ff5992',
+                hitIds: new Set()
+              });
+            }
+          }
+        }
+      }
+
+      // Movement & Basic Attack
+      const spd = m.tpl.speed * (m.affixes.includes('fast') ? 1.42 : 1);
+      const stopDist = m.tpl.role === 'ranged' || m.tpl.role === 'caster' ? 185 : m.tpl.radius + 18;
+      if (dist > stopDist) {
+        const nx = m.x + (dx / dist) * spd * dt;
+        const ny = m.y + (dy / dist) * spd * dt;
+        if (this.isWalkable(nx, m.y, 8)) m.x = nx;
+        if (this.isWalkable(m.x, ny, 8)) m.y = ny;
+      }
+
+      m.attackCd -= dt;
+      if (m.attackCd <= 0) {
+        if (m.tpl.role === 'ranged' || m.tpl.role === 'caster') {
+          if (dist < 320) {
+            m.attackCd = 1.65;
+            const ang = Math.atan2(dy, dx);
+            this.projectiles.push({
+              id: `eprj_${this.seq++}`,
+              fromPlayer: false,
+              x: m.x,
+              y: m.y,
+              vx: Math.cos(ang) * 235,
+              vy: Math.sin(ang) * 235,
+              radius: 7,
+              element: m.tpl.element,
+              damage: Math.round(mDmgScale * m.tpl.dmgMult),
+              isCrit: false,
+              pierceLeft: 0,
+              chainLeft: 0,
+              aoeOnHit: 0,
+              life: 2.2,
+              color: m.tpl.projectileColor ?? '#ff704d',
+              hitIds: new Set()
+            });
+          }
+        } else if (dist <= m.tpl.radius + 26) {
+          m.attackCd = 1.05;
+          this.damagePlayer(Math.round(mDmgScale * m.tpl.dmgMult), m.tpl.element, char, m);
+        }
+      }
+    }
+
+    this.monsters = this.monsters.filter((m) => m.hp > 0 || m.tier === 'dummy');
+  }
+
+  private updateProjectiles(dt: number, char: CharacterSave) {
+    for (const p of this.projectiles) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
+
+      if (!this.isWalkable(p.x, p.y, 3)) {
+        if (p.fromPlayer && p.aoeOnHit > 0) {
+          this.slashes.push({ x: p.x, y: p.y, angle: 0, radius: p.aoeOnHit, color: p.color, life: 0.2, maxLife: 0.2, fullCircle: true });
+          for (const m of this.monsters) {
+            if (m.hp > 0 && Math.hypot(m.x - p.x, m.y - p.y) <= p.aoeOnHit + m.tpl.radius) {
+              this.applyDamageToMonster(m, p.damage, p.isCrit, p.element, char);
+            }
+          }
+        }
+        this.smashPropsNear(p.x, p.y, 24, char);
+        p.life = 0;
+        continue;
+      }
+
+      if (p.fromPlayer) {
+        this.smashPropsNear(p.x, p.y, p.radius + 10, char);
+        for (const m of this.monsters) {
+          if (m.hp <= 0 || p.hitIds.has(m.id)) continue;
+          if (Math.hypot(m.x - p.x, m.y - p.y) <= p.radius + m.tpl.radius) {
+            p.hitIds.add(m.id);
+            if (p.aoeOnHit > 0) {
+              this.slashes.push({ x: p.x, y: p.y, angle: 0, radius: p.aoeOnHit, color: p.color, life: 0.22, maxLife: 0.22, fullCircle: true });
+              this.spawnParticles(p.x, p.y, p.color, 14, 130);
+              for (const near of this.monsters) {
+                if (near.hp > 0 && Math.hypot(near.x - p.x, near.y - p.y) <= p.aoeOnHit + near.tpl.radius) {
+                  this.applyDamageToMonster(near, p.damage, p.isCrit, p.element, char);
+                }
+              }
+            } else {
+              this.applyDamageToMonster(m, p.damage, p.isCrit, p.element, char);
+            }
+
+            if (p.chainLeft > 0) {
+              p.chainLeft--;
+              const nextTarget = this.monsters.find(
+                (cand) => cand.hp > 0 && !p.hitIds.has(cand.id) && Math.hypot(cand.x - p.x, cand.y - p.y) < 220
+              );
+              if (nextTarget) {
+                const spd = Math.hypot(p.vx, p.vy);
+                const cAng = Math.atan2(nextTarget.y - p.y, nextTarget.x - p.x);
+                p.vx = Math.cos(cAng) * spd;
+                p.vy = Math.sin(cAng) * spd;
+                continue;
+              }
+            }
+
+            if (p.pierceLeft > 0) {
+              p.pierceLeft--;
+            } else {
+              p.life = 0;
+              break;
+            }
+          }
+        }
+      } else {
+        if (Math.hypot(this.playerX - p.x, this.playerY - p.y) <= p.radius + 13) {
+          this.damagePlayer(p.damage, p.element, char);
+          p.life = 0;
+        }
+      }
+    }
+    this.projectiles = this.projectiles.filter((p) => p.life > 0);
+  }
+
+  private updateZones(dt: number, char: CharacterSave) {
+    for (const z of this.zones) {
+      z.timer -= dt;
+      z.tickAccum += dt;
+
+      if (z.kind === 'enemy_freeze_bomb' || z.kind === 'enemy_molten_bomb') {
+        if (z.timer <= 0) {
+          soundEngine.playHeavySlam();
+          this.slashes.push({ x: z.x, y: z.y, angle: 0, radius: z.radius, color: z.color, life: 0.25, maxLife: 0.25, fullCircle: true });
+          this.spawnParticles(z.x, z.y, z.color, 18, 150);
+          if (Math.hypot(this.playerX - z.x, this.playerY - z.y) <= z.radius) {
+            this.damagePlayer(z.dps, z.element, char);
+          }
+        }
+        continue;
+      }
+
+      if (z.kind === 'totem') {
+        if (z.tickAccum >= 0.65) {
+          z.tickAccum = 0;
+          const target = this.monsters.find((m) => m.hp > 0 && Math.hypot(m.x - z.x, m.y - z.y) <= z.radius);
+          if (target) {
+            const shots = z.pullStrength ?? 1;
+            const baseAng = Math.atan2(target.y - z.y, target.x - z.x);
+            for (let s = 0; s < shots; s++) {
+              const a = baseAng + (s - (shots - 1) / 2) * 0.14;
+              this.projectiles.push({
+                id: `tprj_${this.seq++}`,
+                fromPlayer: true,
+                x: z.x,
+                y: z.y - 10,
+                vx: Math.cos(a) * 430,
+                vy: Math.sin(a) * 430,
+                radius: 7,
+                element: z.element,
+                damage: z.dps,
+                isCrit: Math.random() < this.stats.critChance,
+                pierceLeft: 1,
+                chainLeft: 0,
+                aoeOnHit: 0,
+                life: 1.1,
+                color: z.color,
+                hitIds: new Set()
+              });
+            }
+          }
+        }
+        continue;
+      }
+
+      if (z.kind === 'blackhole') {
+        for (const m of this.monsters) {
+          if (m.hp <= 0 || m.tier === 'dummy') continue;
+          const d = Math.hypot(m.x - z.x, m.y - z.y);
+          if (d < z.radius && d > 12) {
+            const pull = ((z.pullStrength ?? 130) * dt) / (m.tier === 'boss' ? 3 : 1);
+            const nx = m.x + ((z.x - m.x) / d) * pull;
+            const ny = m.y + ((z.y - m.y) / d) * pull;
+            if (this.isWalkable(nx, ny, 8)) {
+              m.x = nx;
+              m.y = ny;
+            }
+          }
+        }
+      }
+
+      if (z.tickAccum >= 0.45) {
+        z.tickAccum = 0;
+        if (z.fromPlayer) {
+          for (const m of this.monsters) {
+            if (m.hp > 0 && Math.hypot(m.x - z.x, m.y - z.y) <= z.radius + m.tpl.radius) {
+              if (z.element === 'cold' && m.tier !== 'boss' && Math.random() < 0.35) m.frozenTimer = 1.1;
+              this.applyDamageToMonster(m, Math.round(z.dps * 0.45), Math.random() < this.stats.critChance, z.element, char, true);
+            }
+          }
+        } else {
+          if (Math.hypot(this.playerX - z.x, this.playerY - z.y) <= z.radius) {
+            this.damagePlayer(Math.round(z.dps * 0.45), z.element, char);
+          }
+        }
+      }
+    }
+    this.zones = this.zones.filter((z) => z.timer > 0);
+  }
+
+  private updateFacingFromAngle(ang: number) {
+    const deg = (ang * 180) / Math.PI;
+    if (deg >= -45 && deg <= 45) this.facing = 'right';
+    else if (deg > 45 && deg < 135) this.facing = 'down';
+    else if (deg >= -135 && deg < -45) this.facing = 'up';
+    else this.facing = 'left';
+  }
+
+  private spawnParticles(x: number, y: number, color: string, count: number, speed: number) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = (0.3 + Math.random() * 0.7) * speed;
+      const life = 0.25 + Math.random() * 0.35;
+      this.particles.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        size: 2 + Math.floor(Math.random() * 3),
+        color,
+        life,
+        maxLife: life
+      });
+    }
+  }
+
+  private addFloatingText(x: number, y: number, text: string, color: string, scale = 1) {
+    this.floatingTexts.push({ x, y, vy: -46, text, color, scale, life: 0.85, maxLife: 0.85 });
+    if (this.floatingTexts.length > 55) this.floatingTexts.shift();
+  }
+
+  public findNearestPrompt(): HudSnapshot['nearbyPrompt'] {
+    let best: DungeonProp | null = null;
+    let bestD = 76;
+    for (const p of this.map.props) {
+      if (p.broken || p.opened || p.kind === 'vase' || p.kind === 'crate') continue;
+      if (p.kind === 'cursed_chest' && p.curseTimer !== undefined) continue;
+      const d = Math.hypot(p.x - this.playerX, p.y - this.playerY);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best ? { propId: best.id, label: best.label ?? '交互', subLabel: best.subLabel } : null;
+  }
+
+  public getHudSnapshot(char: CharacterSave, canvasW: number, canvasH: number): HudSnapshot {
+    const worldMouseX = this.cameraX - canvasW / 2 + this.mouseScreenX;
+    const worldMouseY = this.cameraY - canvasH / 2 + this.mouseScreenY;
+
+    let hoveredLoot: GroundLoot | null = null;
+    for (const l of this.groundLoots) {
+      if ((l.kind === 'equip' || l.kind === 'socketable') && Math.hypot(l.x - worldMouseX, l.y - worldMouseY) < 34) {
+        hoveredLoot = l;
+        break;
+      }
+    }
+
+    const activeBoss = this.monsters.find((m) => m.tier === 'boss' && m.hp > 0 && Math.hypot(m.x - this.playerX, m.y - this.playerY) < 520);
+    const bossBar = activeBoss
+      ? {
+          name: activeBoss.name,
+          hp: Math.max(0, Math.round(activeBoss.hp)),
+          maxHp: activeBoss.maxHp,
+          affixes: activeBoss.affixes.map((a) => ELITE_AFFIXES[a].name)
+        }
+      : null;
+
+    // Prune dummy hits older than 4 seconds for live DPS meter!
+    this.dummyHits = this.dummyHits.filter((h) => this.totalTime - h.time <= 4.0);
+    const dummyDps =
+      this.map.isTown && this.dummyTotal > 0
+        ? {
+            currentDps: Math.round(this.dummyHits.reduce((s, h) => s + h.dmg, 0) / 4),
+            maxHit: this.dummyMaxHit,
+            totalDmg: this.dummyTotal
+          }
+        : null;
+
+    const activeBuffs: HudSnapshot['activeBuffs'] = [];
+    if (this.buffs.frenzy > 0) activeBuffs.push({ name: '狂战神龛', color: '#ff9436', remain: Math.ceil(this.buffs.frenzy) });
+    if (this.buffs.fortune > 0) activeBuffs.push({ name: '寻宝神龛', color: '#ffe066', remain: Math.ceil(this.buffs.fortune) });
+    if (this.buffs.warcry > 0) activeBuffs.push({ name: '战吼增益', color: '#ff5252', remain: Math.ceil(this.buffs.warcry) });
+    if (this.buffs.manashield > 0) activeBuffs.push({ name: '奥术棱镜', color: '#5ec8ff', remain: Math.ceil(this.buffs.manashield) });
+    if (this.buffs.windwalk > 0) activeBuffs.push({ name: '疾风步', color: '#5dff9e', remain: Math.ceil(this.buffs.windwalk) });
+    if (this.buffs.ult > 0) activeBuffs.push({ name: '终极化身', color: '#ffd700', remain: Math.ceil(this.buffs.ult) });
+
+    const cursed = this.map.props.find((p) => p.kind === 'cursed_chest' && p.curseTimer !== undefined && !p.opened);
+
+    return {
+      hp: Math.max(0, Math.round(this.hp)),
+      maxHp: this.stats.maxHp,
+      shield: Math.round(this.shield),
+      mp: Math.max(0, Math.round(this.mp)),
+      maxMp: this.stats.maxMp,
+      level: char.level,
+      xp: char.xp,
+      xpNeed: xpRequiredForLevel(char.level),
+      gold: char.gold,
+      hpFlasks: this.hpFlasks,
+      mpFlasks: this.mpFlasks,
+      dashCd: Number(this.dashCd.toFixed(1)),
+      skillCds: char.hotbar.map((sid) => Number((this.skillCds[sid] ?? 0).toFixed(1))),
+      activeBuffs,
+      bossBar,
+      nearbyPrompt: this.findNearestPrompt(),
+      hoveredLoot,
+      dummyDps,
+      curseEvent: cursed
+        ? { remain: Math.ceil(cursed.curseTimer ?? 0), kills: cursed.curseKills ?? 0, target: cursed.curseTargetKills ?? 12 }
+        : null,
+      floorCleared: !this.map.isTown && !this.monsters.some((m) => m.tier === 'boss' && m.hp > 0),
+      bannerMsg: this.bannerMsg ? { title: this.bannerMsg.title, sub: this.bannerMsg.sub, color: this.bannerMsg.color } : null
+    };
+  }
+
+  // ============================================================================
+  // FIVE-LAYER HD-2D PIXEL & DYNAMIC TORCHLIGHT RENDER PIPELINE
+  // ============================================================================
+  public render(ctx: CanvasRenderingContext2D, width: number, height: number, char: CharacterSave) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#070609';
+    ctx.fillRect(0, 0, width, height);
+
+    const shakeX = this.shakeMag > 0 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
+    const shakeY = this.shakeMag > 0 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
+    const viewLeft = Math.floor(this.cameraX - width / 2 + shakeX);
+    const viewTop = Math.floor(this.cameraY - height / 2 + shakeY);
+
+    ctx.save();
+    ctx.translate(-viewLeft, -viewTop);
+
+    const startTx = Math.max(0, Math.floor(viewLeft / TILE_SIZE) - 1);
+    const endTx = Math.min(this.map.width - 1, Math.ceil((viewLeft + width) / TILE_SIZE) + 1);
+    const startTy = Math.max(0, Math.floor(viewTop / TILE_SIZE) - 1);
+    const endTy = Math.min(this.map.height - 1, Math.ceil((viewTop + height) / TILE_SIZE) + 1);
+
+    const biomeAssets = ASSET_MANIFEST.biomes[this.map.biome];
+
+    // LAYER 1: Weathered Multi-Variant Floor Tiles, Decals, Hazards & 2.5D Wall Ambient Occlusion
+    for (let ty = startTy; ty <= endTy; ty++) {
+      for (let tx = startTx; tx <= endTx; tx++) {
+        const vis = this.map.visibility[ty][tx];
+        if (vis === 0) continue;
+        const tile = this.map.tiles[ty][tx];
+        const px = tx * TILE_SIZE;
+        const py = ty * TILE_SIZE;
+
+        if (tile === 'floor' || tile === 'hazard') {
+          const fImg = assetCache.get(biomeAssets.floors[this.map.floorVariant[ty][tx] % biomeAssets.floors.length]);
+          if (fImg) {
+            ctx.drawImage(fImg, px, py, TILE_SIZE, TILE_SIZE);
+          } else {
+            ctx.fillStyle = '#242026';
+            ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+          }
+
+          // Subtle tile seam mortar & depth
+          ctx.strokeStyle = 'rgba(0,0,0,0.16)';
+          ctx.strokeRect(px + 0.5, py + 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
+
+          // Floor Decal (Rune carvings, grates, statues, mould)
+          const dv = this.map.decalVariant[ty][tx];
+          if (dv >= 0 && biomeAssets.decals.length > 0) {
+            const dImg = assetCache.get(biomeAssets.decals[dv % biomeAssets.decals.length]);
+            if (dImg) {
+              ctx.globalAlpha = 0.78;
+              ctx.drawImage(dImg, px + 3, py + 3, TILE_SIZE - 6, TILE_SIZE - 6);
+              ctx.globalAlpha = 1;
+            }
+          }
+
+          // Glowing Hazard Pool (Magma / Acid / Frost)
+          if (tile === 'hazard') {
+            const pulse = 0.45 + 0.2 * Math.sin(this.totalTime * 4 + tx + ty);
+            ctx.fillStyle =
+              this.map.biome === 'magma'
+                ? `rgba(255, 68, 18, ${pulse})`
+                : this.map.biome === 'glacier'
+                  ? `rgba(77, 210, 255, ${pulse})`
+                  : `rgba(82, 240, 92, ${pulse})`;
+            ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+          }
+
+          // 2.5D Wall Corner Fake Ambient Occlusion Shadow!
+          if (ty > 0 && this.map.tiles[ty - 1][tx] === 'wall') {
+            const grad = ctx.createLinearGradient(px, py, px, py + 15);
+            grad.addColorStop(0, 'rgba(0, 0, 0, 0.62)');
+            grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(px, py, TILE_SIZE, 15);
+          }
+          if (tx > 0 && this.map.tiles[ty][tx - 1] === 'wall') {
+            const grad = ctx.createLinearGradient(px, py, px + 10, py);
+            grad.addColorStop(0, 'rgba(0, 0, 0, 0.42)');
+            grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(px, py, 10, TILE_SIZE);
+          }
+        } else if (tile === 'wall') {
+          // Only draw wall blocks adjacent to floor/explored space so outer void stays crisp black
+          const hasNeighborFloor =
+            this.map.tiles[ty + 1]?.[tx] !== 'wall' ||
+            this.map.tiles[ty - 1]?.[tx] !== 'wall' ||
+            this.map.tiles[ty]?.[tx + 1] !== 'wall' ||
+            this.map.tiles[ty]?.[tx - 1] !== 'wall';
+          if (hasNeighborFloor) {
+            const wImg = assetCache.get(biomeAssets.walls[this.map.wallVariant[ty][tx] % biomeAssets.walls.length]);
+            if (wImg) {
+              // 2.5D raised masonry effect: dark top cap + full stone face
+              ctx.drawImage(wImg, px, py, TILE_SIZE, TILE_SIZE);
+              ctx.fillStyle = 'rgba(255,255,255,0.06)';
+              ctx.fillRect(px, py, TILE_SIZE, 3);
+              if (this.map.tiles[ty + 1]?.[tx] === 'floor') {
+                ctx.fillStyle = 'rgba(0,0,0,0.28)';
+                ctx.fillRect(px, py + TILE_SIZE - 8, TILE_SIZE, 8);
+              }
+            } else {
+              ctx.fillStyle = '#38323c';
+              ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+            }
+          }
+        }
+
+        // Dim memory shroud on explored-but-out-of-sight tiles
+        if (vis === 1) {
+          ctx.fillStyle = 'rgba(5, 4, 9, 0.62)';
+          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+        }
+      }
+    }
+
+    // Persistent combat blood decals
+    for (const bd of this.bloodDecals) {
+      ctx.fillStyle = bd.color;
+      ctx.beginPath();
+      ctx.ellipse(bd.x, bd.y, bd.size, bd.size * 0.62, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Animated 8-frame Wall Torches
+    const torchDef = ASSET_MANIFEST.props.torch;
+    const torchImg = assetCache.get(torchDef.sheet);
+    for (const t of this.map.torches) {
+      const tx = Math.floor(t.x);
+      const ty = Math.floor(t.y);
+      if (!this.map.isTown && (this.map.visibility[ty]?.[tx] ?? 0) === 0) continue;
+      if (torchImg) {
+        const anim = torchDef.anims.on;
+        const frame = Math.floor(this.totalTime * 10 + t.phase * 3) % anim.cols;
+        ctx.drawImage(
+          torchImg,
+          anim.x + frame * anim.w,
+          anim.y,
+          anim.w,
+          anim.h,
+          t.x * TILE_SIZE - 10,
+          t.y * TILE_SIZE - 24,
+          20,
+          32
+        );
+      }
+    }
+
+    // Ground Zones & Telegraphs (Rain, Blackhole, Totems, Freeze/Molten Telegraph Rings!)
+    this.renderZonesAndTelegraphs(ctx);
+
+    // Props (Portals, Shrines, Chests, Vases, Crates, NPCs)
+    this.renderProps(ctx);
+
+    // Ground Loot & Tall Legendary/Set/Runeword Light Pillars!
+    this.renderGroundLoots(ctx);
+
+    // Monsters & Bosses (Y-sorted feel + Health bars + Elite Affix tags!)
+    this.renderMonsters(ctx);
+
+    // Player Hero + 360° Rotated Held Weapon + Shield/Ult Halo
+    this.renderPlayer(ctx, char);
+
+    // Fiery/Arcane Crescent Slash Arcs, Lightning Bolts, Projectiles & Particles
+    this.renderCombatVfx(ctx);
+
+    ctx.restore();
+
+    // LAYER 4: REAL-TIME DYNAMIC MULTI-LIGHTING & TORCHLIGHT BLOOM PASS!
+    this.renderDynamicLighting(ctx, width, height, viewLeft, viewTop);
+
+    // LAYER 5: Crisp World-Space Floating Combat Numbers & Loot Labels (drawn AFTER dark lightmap so UI text pops razor-sharp!)
+    ctx.save();
+    ctx.translate(-viewLeft, -viewTop);
+    this.renderWorldLabelsAndDamageNumbers(ctx);
+    ctx.restore();
+  }
+
+  private renderZonesAndTelegraphs(ctx: CanvasRenderingContext2D) {
+    for (const z of this.zones) {
+      if (z.kind === 'enemy_freeze_bomb' || z.kind === 'enemy_molten_bomb') {
+        const prog = 1 - z.timer / z.maxTimer;
+        ctx.save();
+        ctx.strokeStyle = z.color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = z.kind === 'enemy_freeze_bomb' ? 'rgba(77, 210, 255, 0.24)' : 'rgba(255, 77, 26, 0.26)';
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.radius * prog, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (z.kind === 'totem') {
+        ctx.fillStyle = 'rgba(0,0,0,0.45)';
+        ctx.beginPath();
+        ctx.ellipse(z.x, z.y + 8, 14, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        const cauldronImg = assetCache.get(ASSET_MANIFEST.props.cauldron.img);
+        if (cauldronImg) ctx.drawImage(cauldronImg, z.x - 16, z.y - 20, 32, 32);
+        ctx.strokeStyle = z.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(z.x, z.y - 6, 16 + Math.sin(this.totalTime * 8) * 3, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (z.kind === 'blackhole') {
+        const grad = ctx.createRadialGradient(z.x, z.y, 4, z.x, z.y, z.radius);
+        grad.addColorStop(0, 'rgba(12, 0, 24, 0.92)');
+        grad.addColorStop(0.45, 'rgba(155, 52, 255, 0.38)');
+        grad.addColorStop(1, 'rgba(155, 52, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.radius, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const grad = ctx.createRadialGradient(z.x, z.y, 6, z.x, z.y, z.radius);
+        grad.addColorStop(0, `${z.color}55`);
+        grad.addColorStop(1, `${z.color}08`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, z.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Boss Slam / Spiral Warning Telegraphs
+    for (const m of this.monsters) {
+      if (m.hp > 0 && m.telegraph) {
+        const tg = m.telegraph;
+        const prog = 1 - tg.timer / tg.maxTimer;
+        ctx.strokeStyle = '#ff2e4c';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, tg.radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(255, 46, 76, 0.24)';
+        ctx.beginPath();
+        ctx.arc(tg.x, tg.y, tg.radius * prog, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  private renderProps(ctx: CanvasRenderingContext2D) {
+    for (const p of this.map.props) {
+      const tx = Math.floor(p.x / TILE_SIZE);
+      const ty = Math.floor(p.y / TILE_SIZE);
+      if (!this.map.isTown && (this.map.visibility[ty]?.[tx] ?? 0) !== 2) continue;
+
+      if (p.kind === 'vase') {
+        const vDef = ASSET_MANIFEST.props.vase;
+        const vImg = assetCache.get(vDef.sheet);
+        if (vImg) {
+          const anim = p.broken ? (p.breakAnimTime > 0 ? vDef.anims.breaking : vDef.anims.broken) : vDef.anims.idle;
+          const col = p.broken && p.breakAnimTime > 0 ? Math.min(2, Math.floor((1 - p.breakAnimTime / 0.25) * 3)) : 0;
+          ctx.drawImage(vImg, anim.x + col * anim.w, anim.y, anim.w, anim.h, p.x - 14, p.y - 16, 28, 28);
+        }
+      } else if (p.kind === 'crate') {
+        if (p.broken) continue;
+        const cImg = assetCache.get(ASSET_MANIFEST.props.crate.img);
+        if (cImg) ctx.drawImage(cImg, p.x - 14, p.y - 16, 28, 28);
+      } else if (p.kind === 'chest' || p.kind === 'cursed_chest') {
+        const chDef = ASSET_MANIFEST.props.treasurechest;
+        const chImg = assetCache.get(chDef.sheet);
+        if (chImg) {
+          const anim = p.opened ? chDef.anims.open_empty : chDef.anims.closed;
+          ctx.drawImage(chImg, anim.x, anim.y, anim.w, anim.h, p.x - 17, p.y - 17, 34, 34);
+          if (p.kind === 'cursed_chest' && !p.opened) {
+            ctx.strokeStyle = '#ff385c';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 22 + Math.sin(this.totalTime * 6) * 3, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      } else if (p.kind.startsWith('shrine_')) {
+        const aImg = assetCache.get(ASSET_MANIFEST.altars[p.variant % ASSET_MANIFEST.altars.length]);
+        if (aImg) {
+          ctx.globalAlpha = p.opened ? 0.45 : 1;
+          ctx.drawImage(aImg, p.x - 20, p.y - 22, 40, 40);
+          ctx.globalAlpha = 1;
+        }
+      } else if (p.kind === 'portal_next' || p.kind === 'portal_town' || p.kind === 'npc_waypoint') {
+        const pImg = assetCache.get(ASSET_MANIFEST.portals[p.variant % ASSET_MANIFEST.portals.length]);
+        const glowColor = p.kind === 'portal_town' ? '#4db8ff' : '#b466ff';
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 24 + Math.sin(this.totalTime * 5) * 3, 0, Math.PI * 2);
+        ctx.stroke();
+        if (pImg) ctx.drawImage(pImg, p.x - 22, p.y - 22, 44, 44);
+      } else if (p.kind.startsWith('npc_')) {
+        const sImg = assetCache.get(ASSET_MANIFEST.props.shops[p.variant % ASSET_MANIFEST.props.shops.length]);
+        if (sImg) ctx.drawImage(sImg, p.x - 22, p.y - 24, 44, 44);
+      }
+    }
+  }
+
+  private renderGroundLoots(ctx: CanvasRenderingContext2D) {
+    for (const l of this.groundLoots) {
+      const bounce = Math.sin(this.totalTime * 4 + l.x) * 2.5 - l.dropAnim * 18;
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.beginPath();
+      ctx.ellipse(l.x, l.y + 8, 10, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tall Iconic Loot Light Pillar for Legendary, Set, Runeword, High Runes & Apostle Keys!
+      let beamColor: string | null = null;
+      if (l.kind === 'equip' && l.equip) {
+        if (l.equip.rarity === 'legendary' || l.equip.rarity === 'runeword') beamColor = '#ff8c24';
+        else if (l.equip.rarity === 'set') beamColor = '#2eff7a';
+        else if (l.equip.isMapStone) beamColor = '#d266ff';
+      } else if (l.kind === 'socketable' && (l.socketable?.runeNumber ?? 0) >= 15) {
+        beamColor = '#ff9933';
+      } else if (l.kind === 'apostle_key') {
+        beamColor = '#ff4dff';
+      } else if (l.kind === 'currency' && (l.currencyId === 'exalt' || l.currencyId === 'divine' || l.currencyId === 'vaal')) {
+        beamColor = '#ff4455';
+      }
+
+      if (beamColor) {
+        const beamGrad = ctx.createLinearGradient(l.x, l.y, l.x, l.y - 165);
+        beamGrad.addColorStop(0, `${beamColor}cc`);
+        beamGrad.addColorStop(0.4, `${beamColor}44`);
+        beamGrad.addColorStop(1, `${beamColor}00`);
+        ctx.fillStyle = beamGrad;
+        ctx.fillRect(l.x - 9, l.y - 165, 18, 165);
+
+        ctx.fillStyle = '#ffffffcc';
+        ctx.fillRect(l.x - 1.5, l.y - 135, 3, 135);
+      }
+
+      let iconUrl: string = ASSET_MANIFEST.items.gold[0];
+      if (l.kind === 'equip' && l.equip) iconUrl = l.equip.icon;
+      else if (l.kind === 'socketable' && l.socketable) iconUrl = l.socketable.icon;
+      else if (l.kind === 'currency' && l.currencyId) iconUrl = CURRENCY_DEFS[l.currencyId].icon;
+      else if (l.kind === 'potion_hp') iconUrl = ASSET_MANIFEST.items.potions[0];
+      else if (l.kind === 'potion_mp') iconUrl = ASSET_MANIFEST.items.potions[1];
+      else if (l.kind === 'apostle_key') iconUrl = ASSET_MANIFEST.items.currencies[8 % ASSET_MANIFEST.items.currencies.length];
+
+      const img = assetCache.get(iconUrl);
+      if (img) {
+        ctx.drawImage(img, l.x - 13, l.y - 14 + bounce, 26, 26);
+      }
+    }
+  }
+
+  private renderMonsters(ctx: CanvasRenderingContext2D) {
+    for (const m of this.monsters) {
+      if (m.hp <= 0) continue;
+      const tx = Math.floor(m.x / TILE_SIZE);
+      const ty = Math.floor(m.y / TILE_SIZE);
+      if (!this.map.isTown && (this.map.visibility[ty]?.[tx] ?? 0) !== 2) continue;
+
+      const rad = m.tpl.radius;
+
+      // Rotating Arcane Elite Laser
+      if (m.affixes.includes('arcane')) {
+        const bx = m.x + Math.cos(m.arcaneAngle) * 145;
+        const by = m.y + Math.sin(m.arcaneAngle) * 145;
+        ctx.strokeStyle = '#e066ff';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(m.x, m.y);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      // Ground shadow & Elite/Boss glowing aura ring
+      ctx.fillStyle = 'rgba(0,0,0,0.52)';
+      ctx.beginPath();
+      ctx.ellipse(m.x, m.y + rad * 0.7, rad * 0.95, rad * 0.45, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (m.tier === 'champion' || m.tier === 'rare' || m.tier === 'boss') {
+        ctx.strokeStyle = m.tier === 'boss' ? '#ff384c' : m.tier === 'rare' ? '#ffd24d' : '#4db8ff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(m.x, m.y + rad * 0.65, rad * 1.25, rad * 0.62, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Draw animated monster sheet OR 32x32 DCSS sprite
+      const scale = m.affixes.includes('juggernaut') ? 1.25 : 1;
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      if (m.facingLeft) ctx.scale(-1, 1);
+
+      if (m.tpl.animKey) {
+        const animDef = ASSET_MANIFEST.animMonsters[m.tpl.animKey];
+        const img = assetCache.get(animDef.sheet);
+        if (img) {
+          const animsMap = animDef.anims as Record<string, { w: number; h: number; x: number; y: number; cols: number }>;
+          const anim = animsMap.run ?? animsMap.idle;
+          const col = Math.floor(m.animTime) % anim.cols;
+          const dw = anim.w * 1.9 * scale;
+          const dh = anim.h * 1.9 * scale;
+          ctx.drawImage(img, anim.x + col * anim.w, anim.y, anim.w, anim.h, -dw / 2, -dh * 0.72, dw, dh);
+        }
+      } else if (m.tpl.staticKey) {
+        const img = assetCache.get(ASSET_MANIFEST.staticMonsters[m.tpl.staticKey]);
+        if (img) {
+          const sz = (m.tier === 'boss' ? 68 : 44) * scale;
+          const bob = m.tier === 'dummy' ? 0 : Math.sin(m.animTime) * 2.5;
+          ctx.drawImage(img, -sz / 2, -sz * 0.68 + bob, sz, sz);
+        }
+      }
+
+      if (m.hitFlash > 0) {
+        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.beginPath();
+        ctx.arc(0, -6, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (m.frozenTimer > 0) {
+        ctx.fillStyle = 'rgba(92, 225, 255, 0.48)';
+        ctx.fillRect(-rad, -rad * 1.3, rad * 2, rad * 2);
+      }
+      if (m.shieldActiveTimer > 0) {
+        ctx.strokeStyle = '#fff099';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, -4, rad + 8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Monster overhead HP bar (for damaged normals, elites, and dummy)
+      if (m.tier !== 'boss' && (m.hp < m.maxHp || m.tier === 'champion' || m.tier === 'rare' || m.tier === 'dummy')) {
+        const bw = m.tier === 'rare' ? 54 : 38;
+        const bx = m.x - bw / 2;
+        const by = m.y - rad - 18;
+        ctx.fillStyle = 'rgba(0,0,0,0.8)';
+        ctx.fillRect(bx - 1, by - 1, bw + 2, 6);
+        ctx.fillStyle = m.tier === 'rare' ? '#ffd24d' : m.tier === 'champion' ? '#4db8ff' : '#e03c3c';
+        ctx.fillRect(bx, by, Math.max(0, (m.hp / m.maxHp) * bw), 4);
+      }
+    }
+  }
+
+  private renderPlayer(ctx: CanvasRenderingContext2D, char: CharacterSave) {
+    // Dash afterimages
+    for (const ai of this.afterimages) {
+      ctx.fillStyle = `rgba(140, 200, 255, ${ai.life * 1.6})`;
+      ctx.beginPath();
+      ctx.arc(ai.x, ai.y - 8, 13, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const meta = CLASS_META[char.classId];
+    const heroAsset = ASSET_MANIFEST.heroes[meta.heroSheetKey];
+    const sheet = assetCache.get(heroAsset.sheet);
+
+    const ultScale = this.buffs.ult > 0 ? 1.24 : 1.0;
+
+    // Shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.58)';
+    ctx.beginPath();
+    ctx.ellipse(this.playerX, this.playerY + 12, 14 * ultScale, 7 * ultScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Ultimate Halo
+    if (this.buffs.ult > 0) {
+      ctx.strokeStyle = '#ffd700';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(this.playerX, this.playerY + 10, 24, 12, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (sheet) {
+      const animKey = `${this.isMoving ? 'run' : 'idle'}_${this.facing}` as keyof typeof heroAsset.anims;
+      const anim = heroAsset.anims[animKey] ?? heroAsset.anims.idle_down;
+      const col = Math.floor(this.playerAnimTime) % anim.cols;
+      const scaleFactor = anim.w <= 16 ? 2.15 * ultScale : 1.48 * ultScale;
+      const dw = anim.w * scaleFactor;
+      const dh = anim.h * scaleFactor;
+      ctx.drawImage(sheet, anim.x + col * anim.w, anim.y, anim.w, anim.h, this.playerX - dw / 2, this.playerY - dh + 14, dw, dh);
+    }
+
+    // 360° Paper-Doll Held Weapon Sprite (rotates toward mouse + swings on attack!)
+    const mainWeapon = char.equipment.mainHand;
+    if (mainWeapon) {
+      const wImg = assetCache.get(mainWeapon.icon);
+      if (wImg) {
+        const swingOffset = this.swingAnim > 0 ? Math.sin((this.swingAnim / 0.24) * Math.PI) * 1.35 : 0;
+        ctx.save();
+        ctx.translate(this.playerX, this.playerY - 4);
+        ctx.rotate(this.aimAngle + swingOffset - Math.PI * 0.25);
+        ctx.drawImage(wImg, 6, -22, 26 * ultScale, 26 * ultScale);
+        ctx.restore();
+      }
+    }
+
+    // Active Shield Bubble
+    if (this.shield > 0) {
+      ctx.strokeStyle = 'rgba(110, 215, 255, 0.72)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(this.playerX, this.playerY - 6, 22, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  private renderCombatVfx(ctx: CanvasRenderingContext2D) {
+    // Glowing Crescent Slash Waves (just like our approved target visual mockup!)
+    for (const s of this.slashes) {
+      const alpha = Math.max(0, s.life / s.maxLife);
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      if (s.fullCircle) {
+        ctx.strokeStyle = s.color;
+        ctx.globalAlpha = alpha * 0.85;
+        ctx.lineWidth = 8 * alpha;
+        ctx.beginPath();
+        ctx.arc(0, 0, s.radius * (1.06 - alpha * 0.18), 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        ctx.rotate(s.angle);
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = 12 * alpha;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, 0, s.radius * 0.88, -1.1, 1.1);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#fff5d6';
+        ctx.lineWidth = 4 * alpha;
+        ctx.beginPath();
+        ctx.arc(0, 0, s.radius * 0.88, -0.85, 0.85);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Chain Lightning & Searing Laser Rays
+    for (const b of this.bolts) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, b.life * 6);
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      b.points.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else {
+          const midX = (b.points[idx - 1].x + pt.x) / 2 + (Math.random() - 0.5) * 14;
+          const midY = (b.points[idx - 1].y + pt.y) / 2 + (Math.random() - 0.5) * 14;
+          ctx.lineTo(midX, midY);
+          ctx.lineTo(pt.x, pt.y);
+        }
+      });
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Projectiles
+    for (const p of this.projectiles) {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(Math.atan2(p.vy, p.vx));
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, p.radius * 1.45, p.radius * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(2, 0, p.radius * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Particles
+    for (const pt of this.particles) {
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private renderDynamicLighting(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    viewLeft: number,
+    viewTop: number
+  ) {
+    // Low-res 1/2 scale lightmap gives ultra-fast 60FPS velvety atmospheric torchlight!
+    const lw = Math.max(320, Math.floor(width / 2));
+    const lh = Math.max(180, Math.floor(height / 2));
+    if (this.lightCanvas.width !== lw || this.lightCanvas.height !== lh) {
+      this.lightCanvas.width = lw;
+      this.lightCanvas.height = lh;
+    }
+    const lctx = this.lightCtx;
+    lctx.globalCompositeOperation = 'source-over';
+    // Ambient darkness level by biome
+    lctx.fillStyle = this.map.isTown ? 'rgba(22, 18, 28, 0.42)' : 'rgba(8, 7, 14, 0.72)';
+    lctx.fillRect(0, 0, lw, lh);
+
+    lctx.globalCompositeOperation = 'destination-out';
+    const punchLight = (wx: number, wy: number, radius: number, strength = 0.95) => {
+      const sx = (wx - viewLeft) / 2;
+      const sy = (wy - viewTop) / 2;
+      const r = radius / 2;
+      if (sx < -r || sx > lw + r || sy < -r || sy > lh + r) return;
+      const g = lctx.createRadialGradient(sx, sy, r * 0.08, sx, sy, r);
+      g.addColorStop(0, `rgba(0,0,0,${strength})`);
+      g.addColorStop(0.6, `rgba(0,0,0,${strength * 0.45})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      lctx.fillStyle = g;
+      lctx.beginPath();
+      lctx.arc(sx, sy, r, 0, Math.PI * 2);
+      lctx.fill();
+    };
+
+    // Player Lantern
+    const flicker = Math.sin(this.totalTime * 11) * 6;
+    punchLight(this.playerX, this.playerY, 275 + flicker, 0.96);
+
+    // Wall Torches
+    for (const t of this.map.torches) {
+      const wf = Math.sin(this.totalTime * 9 + t.phase) * 10;
+      punchLight(t.x * TILE_SIZE, t.y * TILE_SIZE, t.radius + wf, 0.88);
+    }
+
+    // Glowing Projectiles, Slashes & Legendary Loot Pillars illuminate nearby stone bricks!
+    for (const p of this.projectiles) {
+      punchLight(p.x, p.y, 88, 0.65);
+    }
+    for (const s of this.slashes) {
+      punchLight(s.x, s.y, s.radius * 1.4, 0.75);
+    }
+    for (const l of this.groundLoots) {
+      if (l.kind === 'equip' && (l.equip?.rarity === 'legendary' || l.equip?.rarity === 'set' || l.equip?.rarity === 'runeword')) {
+        punchLight(l.x, l.y - 30, 165, 0.85);
+      }
+    }
+
+    ctx.drawImage(this.lightCanvas, 0, 0, width, height);
+
+    // Warm additive torch glow tint
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (const t of this.map.torches) {
+      const sx = t.x * TILE_SIZE - viewLeft;
+      const sy = t.y * TILE_SIZE - viewTop;
+      if (sx < -220 || sx > width + 220 || sy < -220 || sy > height + 220) continue;
+      const g = ctx.createRadialGradient(sx, sy, 4, sx, sy, t.radius * 0.78);
+      g.addColorStop(0, `${t.color}38`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(sx, sy, t.radius * 0.78, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private renderWorldLabelsAndDamageNumbers(ctx: CanvasRenderingContext2D) {
+    ctx.textAlign = 'center';
+
+    // Town NPC & Shrine labels when visible
+    for (const p of this.map.props) {
+      if (!p.label || p.broken || p.opened) continue;
+      const d = Math.hypot(p.x - this.playerX, p.y - this.playerY);
+      if (this.map.isTown || d < 180) {
+        ctx.font = '700 12px "Noto Serif SC", serif';
+        const w = ctx.measureText(p.label).width + 16;
+        ctx.fillStyle = 'rgba(10, 8, 14, 0.82)';
+        ctx.fillRect(p.x - w / 2, p.y - 44, w, 20);
+        ctx.strokeStyle = 'rgba(212, 175, 105, 0.55)';
+        ctx.strokeRect(p.x - w / 2, p.y - 44, w, 20);
+        ctx.fillStyle = '#f5deb3';
+        ctx.fillText(p.label, p.x, p.y - 30);
+      }
+    }
+
+    // Elite Monster Name & Affixes on near/combat monsters
+    for (const m of this.monsters) {
+      if (m.hp <= 0 || (m.tier !== 'rare' && m.tier !== 'champion' && m.tier !== 'dummy')) continue;
+      if (Math.hypot(m.x - this.playerX, m.y - this.playerY) > 280) continue;
+      ctx.font = '700 11px "Noto Serif SC", serif';
+      ctx.fillStyle = m.tier === 'rare' ? '#ffd859' : m.tier === 'dummy' ? '#9be8ff' : '#7ac8ff';
+      ctx.fillText(m.name, m.x, m.y - m.tpl.radius - 24);
+      if (m.affixes.length > 0) {
+        ctx.font = '600 10px "Noto Serif SC", serif';
+        ctx.fillStyle = '#e0c6ff';
+        ctx.fillText(m.affixes.map((a) => ELITE_AFFIXES[a].name).join(' · '), m.x, m.y - m.tpl.radius - 36);
+      }
+    }
+
+    // Clickable Diablo-Style Ground Loot Nameplates for Equipment, Runes, Gems & Apostle Keys!
+    for (const l of this.groundLoots) {
+      if (l.kind !== 'equip' && l.kind !== 'socketable' && l.kind !== 'apostle_key') continue;
+      if (Math.hypot(l.x - this.playerX, l.y - this.playerY) > 360) continue;
+
+      let label = '';
+      let fg = '#e6e1d8';
+      let border = 'rgba(180,175,165,0.5)';
+      if (l.kind === 'equip' && l.equip) {
+        label = l.equip.name;
+        if (l.equip.rarity === 'legendary' || l.equip.rarity === 'runeword') {
+          fg = '#ff9c38';
+          border = '#ff8c24';
+        } else if (l.equip.rarity === 'set') {
+          fg = '#3dff88';
+          border = '#28d96c';
+        } else if (l.equip.rarity === 'rare') {
+          fg = '#ffe052';
+          border = '#d4b12a';
+        } else if (l.equip.rarity === 'magic') {
+          fg = '#6bb5ff';
+          border = '#4287d6';
+        }
+      } else if (l.kind === 'socketable' && l.socketable) {
+        label = l.socketable.name;
+        fg = l.socketable.kind === 'rune' ? '#ffa347' : '#7df2ff';
+        border = fg;
+      } else if (l.kind === 'apostle_key') {
+        label = `★ 深渊使徒神钥 [${l.apostleKey?.toUpperCase()}]`;
+        fg = '#ff66ff';
+        border = '#ff66ff';
+      }
+
+      ctx.font = '700 11px "Noto Serif SC", serif';
+      const tw = ctx.measureText(label).width + 14;
+      const ly = l.y - 34;
+      ctx.fillStyle = 'rgba(9, 8, 13, 0.88)';
+      ctx.fillRect(l.x - tw / 2, ly, tw, 18);
+      ctx.strokeStyle = border;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(l.x - tw / 2, ly, tw, 18);
+      ctx.fillStyle = fg;
+      ctx.fillText(label, l.x, ly + 13);
+    }
+
+    // Floating Damage & Crit Numbers
+    for (const ft of this.floatingTexts) {
+      const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.5);
+      ctx.globalAlpha = alpha;
+      const pxSize = Math.round(14 * ft.scale);
+      ctx.font = `800 ${pxSize}px "Cinzel", "Noto Serif SC", serif`;
+      ctx.fillStyle = '#000000';
+      ctx.fillText(ft.text, ft.x + 1.5, ft.y + 1.5);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, ft.x, ft.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+function pointToSegmentDist(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+  if (l2 === 0) return Math.hypot(px - x1, py - y1);
+  let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
+}

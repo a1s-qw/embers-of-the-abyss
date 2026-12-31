@@ -1,0 +1,952 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ASSET_MANIFEST } from './data/assetManifest';
+import { ALL_SKILLS, CLASS_META } from './data/skillsData';
+import { assetCache } from './engine/assetsLoader';
+import { soundEngine } from './engine/audio';
+import { DungeonCombatRuntime, HudSnapshot, NpcPanelKind } from './engine/combatEngine';
+import { DungeonMap, generateDungeonMap, generateTownMap } from './engine/dungeonGen';
+import {
+  createNewCharacter,
+  exportSaveCode,
+  importSaveCode,
+  loadAccountState,
+  saveAccountState
+} from './engine/saveStorage';
+import { AccountSaveState, CharacterSave, ClassId, DifficultyId, EquipmentItem } from './types/game';
+import { CraftingAndTownModal } from './components/CraftingAndTownModal';
+import { InventoryModal } from './components/InventoryModal';
+import { ItemTooltip } from './components/ItemTooltip';
+import { SkillsAndTreeModal } from './components/SkillsAndTreeModal';
+
+type ActiveModal =
+  | null
+  | { type: 'inventory' }
+  | { type: 'skills'; tab: 'skills' | 'tree' }
+  | { type: 'town'; tab: NpcPanelKind };
+
+export const App: React.FC = () => {
+  const [account, setAccount] = useState<AccountSaveState>(() => loadAccountState());
+  const [screen, setScreen] = useState<'title' | 'play'>('title');
+  const [assetsReady, setAssetsReady] = useState(false);
+
+  // Title screen character creation & save code state
+  const [newCharName, setNewCharName] = useState('凯尔·猎魔人');
+  const [newCharClass, setNewCharClass] = useState<ClassId>('vanguard');
+  const [newCharHardcore, setNewCharHardcore] = useState(false);
+  const [saveCodeBox, setSaveCodeBox] = useState('');
+  const [saveFeedback, setSaveFeedback] = useState('');
+
+  // In-game modal & HUD state
+  const [modal, setModal] = useState<ActiveModal>(null);
+  const [hud, setHud] = useState<HudSnapshot | null>(null);
+  const [currentDiff, setCurrentDiff] = useState<DifficultyId>('normal');
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const minimapRef = useRef<HTMLCanvasElement | null>(null);
+  const runtimeRef = useRef<DungeonCombatRuntime | null>(null);
+  const accountRef = useRef<AccountSaveState>(account);
+  const modalRef = useRef<ActiveModal>(modal);
+
+  accountRef.current = account;
+  modalRef.current = modal;
+
+  const activeChar: CharacterSave =
+    account.characters.find((c) => c.id === account.activeCharId) ?? account.characters[0];
+
+  useEffect(() => {
+    assetCache.preloadCore().then(() => setAssetsReady(true));
+  }, []);
+
+  useEffect(() => {
+    soundEngine.sfxEnabled = account.soundEnabled;
+    soundEngine.setMusic(account.musicEnabled);
+    saveAccountState(account);
+    if (runtimeRef.current) {
+      const ch = account.characters.find((c) => c.id === account.activeCharId) ?? account.characters[0];
+      runtimeRef.current.refreshStats(ch);
+    }
+  }, [account]);
+
+  const mutateAccount = (mutator: (prev: AccountSaveState) => AccountSaveState) => {
+    setAccount((prev) => {
+      const next = mutator(prev);
+      saveAccountState(next);
+      return next;
+    });
+  };
+
+  const loadMapIntoRuntime = (map: DungeonMap, charSnap: CharacterSave) => {
+    setCurrentDiff(map.difficulty);
+    runtimeRef.current = new DungeonCombatRuntime(map, charSnap, {
+      onMutateAccount: mutateAccount,
+      onOpenNpcPanel: (panel) => setModal({ type: 'town', tab: panel }),
+      onRequestFloorChange: (mode) => {
+        const curAcc = accountRef.current;
+        const curChar = curAcc.characters.find((c) => c.id === curAcc.activeCharId) ?? curAcc.characters[0];
+        const curMap = runtimeRef.current?.map;
+        if (!curMap) return;
+
+        if (mode === 'town') {
+          loadMapIntoRuntime(generateTownMap(curMap.difficulty), curChar);
+        } else if (mode === 'next_floor') {
+          const nextFloor = Math.min(25, curMap.globalFloor + 1);
+          mutateAccount((prev) => ({
+            ...prev,
+            characters: prev.characters.map((c) =>
+              c.id === curChar.id
+                ? {
+                    ...c,
+                    unlockedFloorByDiff: {
+                      ...c.unlockedFloorByDiff,
+                      [curMap.difficulty]: Math.max(c.unlockedFloorByDiff[curMap.difficulty], nextFloor)
+                    }
+                  }
+                : c
+            )
+          }));
+          loadMapIntoRuntime(generateDungeonMap({ difficulty: curMap.difficulty, globalFloor: nextFloor }), curChar);
+        } else if (mode === 'advance_difficulty') {
+          if (curMap.difficulty === 'normal') {
+            mutateAccount((prev) => ({
+              ...prev,
+              characters: prev.characters.map((c) =>
+                c.id === curChar.id
+                  ? {
+                      ...c,
+                      highestDifficulty: 'nightmare',
+                      unlockedFloorByDiff: { ...c.unlockedFloorByDiff, nightmare: Math.max(1, c.unlockedFloorByDiff.nightmare) }
+                    }
+                  : c
+              )
+            }));
+            loadMapIntoRuntime(generateDungeonMap({ difficulty: 'nightmare', globalFloor: 1 }), curChar);
+          } else if (curMap.difficulty === 'nightmare') {
+            mutateAccount((prev) => ({
+              ...prev,
+              characters: prev.characters.map((c) =>
+                c.id === curChar.id
+                  ? {
+                      ...c,
+                      highestDifficulty: 'hell',
+                      unlockedFloorByDiff: { ...c.unlockedFloorByDiff, hell: Math.max(1, c.unlockedFloorByDiff.hell) }
+                    }
+                  : c
+              )
+            }));
+            loadMapIntoRuntime(generateDungeonMap({ difficulty: 'hell', globalFloor: 1 }), curChar);
+          } else {
+            mutateAccount((prev) => ({
+              ...prev,
+              characters: prev.characters.map((c) =>
+                c.id === curChar.id ? { ...c, highestAtlasTier: Math.max(1, c.highestAtlasTier) } : c
+              )
+            }));
+            loadMapIntoRuntime(generateTownMap('hell'), curChar);
+            setModal({ type: 'town', tab: 'waypoint' });
+          }
+        }
+      }
+    });
+  };
+
+  const enterGame = (charToPlay: CharacterSave) => {
+    soundEngine.unlock();
+    setModal(null);
+    setScreen('play');
+    loadMapIntoRuntime(generateTownMap(charToPlay.highestDifficulty), charToPlay);
+  };
+
+  // Main 60FPS Game Loop & Input Bindings
+  useEffect(() => {
+    if (screen !== 'play') return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        setModal((m) => (m ? null : m));
+        return;
+      }
+      if (e.code === 'KeyI' || e.code === 'KeyB') {
+        setModal((m) => (m?.type === 'inventory' ? null : { type: 'inventory' }));
+        return;
+      }
+      if (e.code === 'KeyK') {
+        setModal((m) => (m?.type === 'skills' && m.tab === 'skills' ? null : { type: 'skills', tab: 'skills' }));
+        return;
+      }
+      if (e.code === 'KeyT') {
+        setModal((m) => (m?.type === 'skills' && m.tab === 'tree' ? null : { type: 'skills', tab: 'tree' }));
+        return;
+      }
+      if (e.code === 'KeyF') {
+        setModal((m) => (m?.type === 'town' && m.tab === 'blacksmith' ? null : { type: 'town', tab: 'blacksmith' }));
+        return;
+      }
+      if (e.code === 'KeyM') {
+        setModal((m) => (m?.type === 'town' && m.tab === 'waypoint' ? null : { type: 'town', tab: 'waypoint' }));
+        return;
+      }
+
+      if (modalRef.current) return;
+      const rt = runtimeRef.current;
+      if (!rt) return;
+      rt.keysDown.add(e.code);
+
+      const curAcc = accountRef.current;
+      const curChar = curAcc.characters.find((c) => c.id === curAcc.activeCharId) ?? curAcc.characters[0];
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        rt.triggerDash();
+      } else if (e.code === 'KeyQ') {
+        rt.useFlask('hp');
+      } else if (e.code === 'Digit5' || e.code === 'KeyR') {
+        rt.useFlask('mp');
+      } else if (e.code === 'KeyE') {
+        rt.interactNearestProp(curChar);
+      } else if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(e.code)) {
+        const slotIdx = Number(e.code.replace('Digit', '')) + 1; // Digit1 -> slot 2, Digit4 -> slot 5
+        const cvs = canvasRef.current;
+        if (cvs) {
+          const wx = rt.cameraX - cvs.width / 2 + rt.mouseScreenX;
+          const wy = rt.cameraY - cvs.height / 2 + rt.mouseScreenY;
+          rt.castSkillSlot(slotIdx, curChar, wx, wy);
+        }
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      runtimeRef.current?.keysDown.delete(e.code);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+
+    let animId = 0;
+    let lastTs = performance.now();
+    let hudTick = 0;
+    let playSecAccum = 0;
+
+    const frame = (now: number) => {
+      const dt = (now - lastTs) / 1000;
+      lastTs = now;
+      const cvs = canvasRef.current;
+      const rt = runtimeRef.current;
+      const curAcc = accountRef.current;
+      const curChar = curAcc.characters.find((c) => c.id === curAcc.activeCharId) ?? curAcc.characters[0];
+
+      if (cvs && rt) {
+        if (cvs.width !== cvs.clientWidth || cvs.height !== cvs.clientHeight) {
+          cvs.width = cvs.clientWidth;
+          cvs.height = cvs.clientHeight;
+        }
+        if (!modalRef.current) {
+          rt.update(dt, curChar, cvs.width, cvs.height);
+        }
+        const ctx = cvs.getContext('2d');
+        if (ctx) {
+          rt.render(ctx, cvs.width, cvs.height, curChar);
+        }
+
+        hudTick += dt;
+        if (hudTick >= 0.08) {
+          hudTick = 0;
+          setHud(rt.getHudSnapshot(curChar, cvs.width, cvs.height));
+          drawMinimap(minimapRef.current, rt);
+        }
+
+        playSecAccum += dt;
+        if (playSecAccum >= 10) {
+          playSecAccum = 0;
+          mutateAccount((prev) => ({
+            ...prev,
+            characters: prev.characters.map((c) =>
+              c.id === prev.activeCharId ? { ...c, playTimeSec: c.playTimeSec + 10 } : c
+            )
+          }));
+        }
+      }
+      animId = requestAnimationFrame(frame);
+    };
+
+    animId = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(animId);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, [screen]);
+
+  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    soundEngine.unlock();
+    const rt = runtimeRef.current;
+    const cvs = canvasRef.current;
+    if (!rt || !cvs || modal) return;
+
+    const rect = cvs.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    rt.mouseScreenX = sx;
+    rt.mouseScreenY = sy;
+
+    const wx = rt.cameraX - cvs.width / 2 + sx;
+    const wy = rt.cameraY - cvs.height / 2 + sy;
+
+    if (e.button === 0) {
+      // Check if clicking directly on a ground loot nameplate/item OR an interactive NPC/Portal/Chest!
+      for (const l of rt.groundLoots) {
+        if (Math.hypot(l.x - wx, l.y - wy) < 36 || (Math.abs(l.x - wx) < 58 && Math.abs(l.y - 26 - wy) < 16)) {
+          if (Math.hypot(l.x - rt.playerX, l.y - rt.playerY) < 145) {
+            if (rt.pickupLoot(l.id)) return;
+          }
+        }
+      }
+      for (const p of rt.map.props) {
+        if (!p.broken && !p.opened && p.kind !== 'vase' && p.kind !== 'crate') {
+          if (Math.hypot(p.x - wx, p.y - wy) < 38 && Math.hypot(p.x - rt.playerX, p.y - rt.playerY) < 120) {
+            if (rt.interactNearestProp(activeChar)) return;
+          }
+        }
+      }
+      rt.mouseLeftDown = true;
+    } else if (e.button === 2) {
+      rt.mouseRightDown = true;
+    }
+  };
+
+  // ==================== RENDER TITLE & CHARACTER CREATION SCREEN ====================
+  if (screen === 'title') {
+    return (
+      <main className="title-screen">
+        <div className="title-container">
+          <header className="title-header">
+            <h1>深渊余烬：像素刷宝录</h1>
+            <div className="title-subtitle">
+              EMBERS OF THE ABYSS · 三大职业升华 × 36技能108符文 × 124分阶词缀与30符文之语 × 百级异界终局
+            </div>
+          </header>
+
+          <div className="title-grid">
+            {/* Existing Character Slots & Save Export/Import */}
+            <section className="stone-box" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <h2>英雄档案列表 (跨角色共享仓库与通货)</h2>
+              <div className="char-slot-list">
+                {account.characters.map((c) => {
+                  const isSel = c.id === activeChar.id;
+                  return (
+                    <div
+                      key={c.id}
+                      className={`char-slot-card ${isSel ? 'active' : ''}`}
+                      onClick={() => mutateAccount((prev) => ({ ...prev, activeCharId: c.id }))}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <img
+                          src={ASSET_MANIFEST.skills[CLASS_META[c.classId].defaultHotbar[0] as keyof typeof ASSET_MANIFEST.skills]}
+                          alt={c.name}
+                          style={{ width: 34, height: 34, border: '1px solid var(--bronze-dim)' }}
+                        />
+                        <div>
+                          <div style={{ fontWeight: 700, color: c.dead ? '#ff5555' : '#fff0cc' }}>
+                            {c.name} {c.hardcore ? '💀[专家一命]' : ''} {c.pinnacleCleared ? '👑[弑神真通关]' : ''}
+                          </div>
+                          <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                            Lv.{c.level} {CLASS_META[c.classId].name} ｜ 讨伐 {c.kills} 魔物 ｜ 耗时{' '}
+                            {Math.floor(c.playTimeSec / 60)} 分钟
+                          </div>
+                        </div>
+                      </div>
+                      {account.characters.length > 1 && (
+                        <button
+                          className="rpg-btn danger"
+                          style={{ padding: '4px 8px', fontSize: '0.72rem' }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            mutateAccount((prev) => {
+                              const rem = prev.characters.filter((x) => x.id !== c.id);
+                              return { ...prev, characters: rem, activeCharId: rem[0].id };
+                            });
+                          }}
+                        >
+                          删除
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <button
+                id="btn-enter-abyss"
+                className="rpg-btn primary"
+                style={{ padding: '12px 20px', fontSize: '1.05rem', width: '100%' }}
+                disabled={!assetsReady || Boolean(activeChar.dead)}
+                onClick={() => enterGame(activeChar)}
+              >
+                {!assetsReady
+                  ? '正在加载像素美术图集...'
+                  : activeChar.dead
+                    ? '专家英雄已阵亡，请切换或新建角色'
+                    : `以【${activeChar.name} (Lv.${activeChar.level})】踏入灰烬营地`}
+              </button>
+
+              {/* Save Code Backup Export / Import */}
+              <div style={{ borderTop: '1px solid var(--stone-700)', paddingTop: 12, marginTop: 'auto' }}>
+                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--gold-bright)', marginBottom: 6 }}>
+                  长线存档备份 (.abyss 存档码导出 / 导入)
+                </div>
+                <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                  <input
+                    className="rpg-input"
+                    placeholder="粘贴 ABYSS2:... 存档码导入或点击右侧导出"
+                    value={saveCodeBox}
+                    onChange={(e) => setSaveCodeBox(e.target.value)}
+                  />
+                  <button
+                    className="rpg-btn"
+                    style={{ whiteSpace: 'nowrap' }}
+                    onClick={() => {
+                      const code = exportSaveCode(account);
+                      setSaveCodeBox(code);
+                      navigator.clipboard?.writeText(code).catch(() => {});
+                      setSaveFeedback('存档码已生成并复制至剪贴板！');
+                    }}
+                  >
+                    导出存档
+                  </button>
+                  <button
+                    className="rpg-btn"
+                    style={{ whiteSpace: 'nowrap' }}
+                    onClick={() => {
+                      const imported = importSaveCode(saveCodeBox);
+                      if (imported) {
+                        setAccount(imported);
+                        saveAccountState(imported);
+                        setSaveFeedback('存档导入成功！');
+                      } else {
+                        setSaveFeedback('存档码格式无效！');
+                      }
+                    }}
+                  >
+                    导入
+                  </button>
+                </div>
+                {saveFeedback && <div style={{ fontSize: '0.75rem', color: '#6be88f' }}>{saveFeedback}</div>}
+              </div>
+            </section>
+
+            {/* Right: Create New Hero Character */}
+            <section className="stone-box" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <h2>创建新深渊猎手</h2>
+              <div className="class-cards">
+                {(['vanguard', 'arcanist', 'ranger'] as ClassId[]).map((cid) => {
+                  const m = CLASS_META[cid];
+                  const sel = newCharClass === cid;
+                  return (
+                    <div key={cid} className={`class-pick-card ${sel ? 'selected' : ''}`} onClick={() => setNewCharClass(cid)}>
+                      <img
+                        src={ASSET_MANIFEST.skills[m.defaultHotbar[0] as keyof typeof ASSET_MANIFEST.skills]}
+                        alt={m.name}
+                        style={{ width: 42, height: 42, marginBottom: 6 }}
+                      />
+                      <div style={{ fontWeight: 800, color: 'var(--gold-bright)', fontSize: '0.95rem' }}>{m.name}</div>
+                      <div style={{ fontSize: '0.72rem', color: m.resourceColor, marginTop: 2 }}>{m.resourceName}机制</div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div style={{ fontSize: '0.82rem', color: '#ddd3c2', lineHeight: 1.55, background: 'var(--stone-950)', padding: 10, border: '1px solid var(--stone-800)' }}>
+                <strong>{CLASS_META[newCharClass].title}</strong>：{CLASS_META[newCharClass].summary}
+              </div>
+
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                <input
+                  className="rpg-input"
+                  value={newCharName}
+                  maxLength={18}
+                  onChange={(e) => setNewCharName(e.target.value)}
+                  placeholder="输入角色名称..."
+                />
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap', fontSize: '0.8rem', color: '#ff8a8a', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={newCharHardcore} onChange={(e) => setNewCharHardcore(e.target.checked)} />
+                  专家一命模式
+                </label>
+              </div>
+
+              <button
+                className="rpg-btn"
+                onClick={() => {
+                  const created = createNewCharacter(newCharName, newCharClass, newCharHardcore);
+                  mutateAccount((prev) => ({
+                    ...prev,
+                    activeCharId: created.id,
+                    characters: [...prev.characters, created]
+                  }));
+                  enterGame(created);
+                }}
+              >
+                创建新角色并立即启程
+              </button>
+
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.55, marginTop: 'auto' }}>
+                操作指南：<code>WASD</code> 走位 ｜ <code>鼠标左/右键</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
+              </div>
+            </section>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  const classMeta = CLASS_META[activeChar.classId];
+  const hpPct = hud ? Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100)) : 100;
+  const mpPct = hud ? Math.max(0, Math.min(100, (hud.mp / Math.max(1, hud.maxMp)) * 100)) : 100;
+  const xpPct = hud ? Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpNeed)) * 100)) : 0;
+
+  return (
+    <div className="game-root" onContextMenu={(e) => e.preventDefault()}>
+      <canvas
+        ref={canvasRef}
+        className="game-canvas"
+        onMouseDown={handleCanvasMouseDown}
+        onMouseUp={(e) => {
+          const rt = runtimeRef.current;
+          if (!rt) return;
+          if (e.button === 0) rt.mouseLeftDown = false;
+          if (e.button === 2) rt.mouseRightDown = false;
+        }}
+        onMouseMove={(e) => {
+          const rt = runtimeRef.current;
+          const cvs = canvasRef.current;
+          if (!rt || !cvs) return;
+          const rect = cvs.getBoundingClientRect();
+          rt.mouseScreenX = e.clientX - rect.left;
+          rt.mouseScreenY = e.clientY - rect.top;
+        }}
+      />
+
+      {/* TOP-LEFT HERO PORTRAIT, ALERTS & TOWN DPS DUMMY METER */}
+      <div className="hud-top-left">
+        <div className="hero-badge">
+          <div className="hero-level-pill">Lv.{activeChar.level}</div>
+          <div>
+            <div style={{ fontWeight: 800, fontSize: '0.92rem', color: '#fff2d2' }}>
+              {activeChar.name} {activeChar.hardcore ? '💀' : ''}
+            </div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+              {classMeta.name} · 金币 <span style={{ color: '#ffd859', fontWeight: 700 }}>{activeChar.gold.toLocaleString()}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="unspent-alerts">
+          {activeChar.statPoints > 0 && (
+            <button className="alert-chip" onClick={() => setModal({ type: 'inventory' })}>
+              +{activeChar.statPoints} 属性点可分配 [I]
+            </button>
+          )}
+          {activeChar.skillPoints > 0 && (
+            <button className="alert-chip" onClick={() => setModal({ type: 'skills', tab: 'skills' })}>
+              +{activeChar.skillPoints} 技能专精点 [K]
+            </button>
+          )}
+          {activeChar.passivePoints > 0 && (
+            <button className="alert-chip" onClick={() => setModal({ type: 'skills', tab: 'tree' })}>
+              +{activeChar.passivePoints} 星盘天赋点 [T]
+            </button>
+          )}
+          {activeChar.level >= 35 && !activeChar.ascendancy && (
+            <button className="alert-chip" onClick={() => setModal({ type: 'skills', tab: 'tree' })}>
+              ★ 可觉醒升华转职！
+            </button>
+          )}
+        </div>
+
+        {hud && hud.activeBuffs.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {hud.activeBuffs.map((bf) => (
+              <span
+                key={bf.name}
+                style={{
+                  background: 'rgba(12,10,16,0.9)',
+                  border: `1px solid ${bf.color}`,
+                  color: bf.color,
+                  padding: '3px 8px',
+                  fontSize: '0.74rem',
+                  fontWeight: 700
+                }}
+              >
+                {bf.name} ({bf.remain}s)
+              </span>
+            ))}
+          </div>
+        )}
+
+        {hud?.dummyDps && (
+          <div className="dummy-meter">
+            <div style={{ color: 'var(--gold-bright)', fontWeight: 700 }}>🎯 试炼木桩实时统计</div>
+            <div>实时秒伤 (DPS): <strong style={{ color: '#52f285' }}>{hud.dummyDps.currentDps.toLocaleString()}</strong></div>
+            <div>最高单次暴击: <strong style={{ color: '#ffd859' }}>{hud.dummyDps.maxHit.toLocaleString()}</strong></div>
+            <div>累计总伤害: {hud.dummyDps.totalDmg.toLocaleString()}</div>
+          </div>
+        )}
+      </div>
+
+      {/* TOP-CENTER BOSS BAR, CURSED CHEST EVENT & FLOOR BANNERS */}
+      <div className="hud-top-center">
+        {hud?.bossBar && (
+          <div className="boss-bar-frame">
+            <div className="boss-bar-title">
+              <span>☠ {hud.bossBar.name}</span>
+              <span>
+                {hud.bossBar.hp.toLocaleString()} / {hud.bossBar.maxHp.toLocaleString()}
+              </span>
+            </div>
+            <div className="boss-hp-track">
+              <div className="boss-hp-fill" style={{ width: `${(hud.bossBar.hp / Math.max(1, hud.bossBar.maxHp)) * 100}%` }} />
+            </div>
+            {hud.bossBar.affixes.length > 0 && (
+              <div style={{ fontSize: '0.73rem', color: '#e2c2ff', marginTop: 3, textAlign: 'center' }}>
+                {hud.bossBar.affixes.join(' · ')}
+              </div>
+            )}
+          </div>
+        )}
+
+        {hud?.curseEvent && (
+          <div className="boss-bar-frame" style={{ borderColor: '#ff8c38' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#ffb366', fontWeight: 700 }}>
+              <span>🔥 诅咒宝箱怪物潮试炼</span>
+              <span>
+                讨伐 {hud.curseEvent.kills}/{hud.curseEvent.target} ｜ 倒计时 {hud.curseEvent.remain}s
+              </span>
+            </div>
+          </div>
+        )}
+
+        {hud?.bannerMsg && (
+          <div className="banner-toast">
+            <div style={{ fontFamily: 'var(--font-title)', fontWeight: 800, fontSize: '1.08rem', color: hud.bannerMsg.color }}>
+              {hud.bannerMsg.title}
+            </div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-main)', marginTop: 2 }}>{hud.bannerMsg.sub}</div>
+          </div>
+        )}
+      </div>
+
+      {/* TOP-RIGHT FOG-OF-WAR MINIMAP & QUICK ACTION BUTTONS */}
+      <div className="hud-top-right">
+        <div className="minimap-box">
+          <canvas ref={minimapRef} width={172} height={124} style={{ display: 'block' }} />
+          <div className="minimap-label">{runtimeRef.current?.map.title}</div>
+        </div>
+
+        <div className="quick-menu-bar">
+          <button className="menu-btn" onClick={() => setModal({ type: 'inventory' })}>
+            背包 [I]
+          </button>
+          <button className="menu-btn" onClick={() => setModal({ type: 'skills', tab: 'skills' })}>
+            技能 [K]
+          </button>
+          <button className="menu-btn" onClick={() => setModal({ type: 'skills', tab: 'tree' })}>
+            星盘 [T]
+          </button>
+          <button className="menu-btn" onClick={() => setModal({ type: 'town', tab: 'blacksmith' })}>
+            打造 [F]
+          </button>
+          <button className="menu-btn" onClick={() => setModal({ type: 'town', tab: 'waypoint' })}>
+            传送 [M]
+          </button>
+          {!runtimeRef.current?.map.isTown && (
+            <button
+              className="menu-btn"
+              style={{ color: '#7dc8ff' }}
+              onClick={() => loadMapIntoRuntime(generateTownMap(currentDiff), activeChar)}
+            >
+              回城
+            </button>
+          )}
+          <button
+            className="menu-btn"
+            onClick={() => mutateAccount((p) => ({ ...p, soundEnabled: !p.soundEnabled }))}
+            title="音效开关"
+          >
+            {account.soundEnabled ? '🔊' : '🔇'}
+          </button>
+          <button
+            className="menu-btn"
+            onClick={() => mutateAccount((p) => ({ ...p, musicEnabled: !p.musicEnabled }))}
+            title="暗黑环境配乐开关"
+          >
+            {account.musicEnabled ? '🎵开' : '🎵关'}
+          </button>
+          <button className="menu-btn" onClick={() => setScreen('title')}>
+            角色选单
+          </button>
+        </div>
+      </div>
+
+      {/* HOVERED GROUND LOOT COMPARISON POPUP */}
+      {hud?.hoveredLoot?.equip && !modal && (
+        <div style={{ position: 'absolute', bottom: 136, right: 20, width: 320, pointerEvents: 'none', zIndex: 20 }}>
+          <ItemTooltip item={hud.hoveredLoot.equip} char={activeChar} difficulty={currentDiff} />
+        </div>
+      )}
+
+      {/* NEARBY PROP / NPC INTERACTION PILL */}
+      {hud?.nearbyPrompt && !modal && (
+        <div className="interact-pill" onClick={() => runtimeRef.current?.interactNearestProp(activeChar)}>
+          <div style={{ fontWeight: 800, color: 'var(--gold-bright)', fontSize: '0.88rem' }}>{hud.nearbyPrompt.label}</div>
+          {hud.nearbyPrompt.subLabel && (
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>{hud.nearbyPrompt.subLabel}</div>
+          )}
+        </div>
+      )}
+
+      {/* BOTTOM GOTHIC DUAL-ORB HUD & 6-SKILL HOTBAR */}
+      <div className="hud-bottom-bar">
+        {/* Left Crimson Life Orb */}
+        <div className="orb-shell" title="生命与护盾">
+          <div
+            className={`orb-liquid hp ${hud && hud.shield > 0 ? 'shield-ring' : ''}`}
+            style={{ height: `${hpPct}%` }}
+          />
+          <div className="orb-shine" />
+          <div className="orb-text">
+            <span>
+              {hud?.hp ?? 0}/{hud?.maxHp ?? 0}
+            </span>
+            {hud && hud.shield > 0 && <span style={{ color: '#8ae8ff', fontSize: '0.68rem' }}>盾+{hud.shield}</span>}
+          </div>
+        </div>
+
+        {/* Center Stone-Carved Skill & Flask Console */}
+        <div className="center-console">
+          <div className="console-row">
+            {['左键', '右键', '1', '2', '3', '4'].map((keyLbl, idx) => {
+              const sk = ALL_SKILLS.find((s) => s.id === activeChar.hotbar[idx]);
+              const cd = hud?.skillCds[idx] ?? 0;
+              const locked = sk ? activeChar.level < sk.unlockCharLvl : false;
+              return (
+                <div
+                  key={keyLbl}
+                  className="skill-slot"
+                  title={sk ? `${sk.name} (点击打开技能书更换)` : '点击装配技能'}
+                  onClick={() => setModal({ type: 'skills', tab: 'skills' })}
+                >
+                  <span className="slot-keybind">{keyLbl}</span>
+                  {sk && <img src={sk.icon} alt={sk.name} style={{ opacity: locked ? 0.35 : 1 }} />}
+                  {locked && sk && (
+                    <div className="slot-cd-mask" style={{ fontSize: '0.66rem', color: '#ff8a8a' }}>
+                      Lv.{sk.unlockCharLvl}
+                    </div>
+                  )}
+                  {!locked && cd > 0.15 && <div className="slot-cd-mask">{cd}</div>}
+                </div>
+              );
+            })}
+
+            <div style={{ width: 1, height: 38, background: 'var(--stone-700)', margin: '0 4px' }} />
+
+            {/* Health Flask [Q] */}
+            <div className="skill-slot" title="生命药剂 [Q]" onClick={() => runtimeRef.current?.useFlask('hp')}>
+              <span className="slot-keybind">Q</span>
+              <img src={ASSET_MANIFEST.items.potions[0]} alt="生命药剂" />
+              <span style={{ position: 'absolute', bottom: 1, right: 4, fontSize: '0.72rem', fontWeight: 800, color: '#ff8c8c' }}>
+                {hud?.hpFlasks ?? 0}
+              </span>
+            </div>
+
+            {/* Mana/Resource Flask [R] */}
+            <div className="skill-slot" title="能量药剂 [R/5]" onClick={() => runtimeRef.current?.useFlask('mp')}>
+              <span className="slot-keybind">R</span>
+              <img src={ASSET_MANIFEST.items.potions[1]} alt="能量药剂" />
+              <span style={{ position: 'absolute', bottom: 1, right: 4, fontSize: '0.72rem', fontWeight: 800, color: '#8cc8ff' }}>
+                {hud?.mpFlasks ?? 0}
+              </span>
+            </div>
+
+            {/* Space Tactical Dash */}
+            <div className="skill-slot" title="战术无敌闪避 [Space]" onClick={() => runtimeRef.current?.triggerDash()}>
+              <span className="slot-keybind">SPC</span>
+              <img src={ASSET_MANIFEST.items.boots[0]} alt="闪避" style={{ width: 30, height: 30 }} />
+              {hud && hud.dashCd > 0 && <div className="slot-cd-mask">{hud.dashCd}</div>}
+            </div>
+          </div>
+
+          {/* Golden Segmented XP Bar */}
+          <div className="xp-bar-wrap">
+            <div className="xp-bar-fill" style={{ width: `${xpPct}%` }} />
+          </div>
+          <div className="xp-bar-label">
+            <span>
+              等级 Lv.{activeChar.level}/100 ({xpPct.toFixed(2)}%)
+            </span>
+            <span>
+              经验 {(hud?.xp ?? 0).toLocaleString()} / {(hud?.xpNeed ?? 1).toLocaleString()}
+            </span>
+          </div>
+        </div>
+
+        {/* Right Class Resource Orb (Crimson Rage / Sapphire Mana / Emerald Energy) */}
+        <div className="orb-shell" title={classMeta.resourceName}>
+          <div
+            className="orb-liquid"
+            style={{
+              height: `${mpPct}%`,
+              background: `radial-gradient(circle at 38% 35%, ${classMeta.resourceColor}, #0f1622 85%)`
+            }}
+          />
+          <div className="orb-shine" />
+          <div className="orb-text">
+            <span style={{ fontSize: '0.66rem', color: '#e6dec8' }}>{classMeta.resourceName}</span>
+            <span>
+              {hud?.mp ?? 0}/{hud?.maxMp ?? 0}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* MODALS */}
+      {modal?.type === 'inventory' && (
+        <InventoryModal
+          account={account}
+          char={activeChar}
+          difficulty={currentDiff}
+          onMutateAccount={mutateAccount}
+          onOpenAtlasMap={() => setModal({ type: 'town', tab: 'waypoint' })}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal?.type === 'skills' && (
+        <SkillsAndTreeModal
+          initialTab={modal.tab}
+          char={activeChar}
+          onMutateAccount={mutateAccount}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal?.type === 'town' && (
+        <CraftingAndTownModal
+          initialTab={modal.tab}
+          account={account}
+          char={activeChar}
+          currentDifficulty={currentDiff}
+          onMutateAccount={mutateAccount}
+          onTravelCampaign={(diff, gf) => {
+            setModal(null);
+            loadMapIntoRuntime(generateDungeonMap({ difficulty: diff, globalFloor: gf }), activeChar);
+          }}
+          onLaunchAtlasMap={(mapStone) => {
+            // Consume map stone and open T1..T16 Abyssal Map!
+            mutateAccount((prev) => ({
+              ...prev,
+              characters: prev.characters.map((c) =>
+                c.id === activeChar.id ? { ...c, inventory: c.inventory.filter((x) => x.uid !== mapStone.uid) } : c
+              )
+            }));
+            setModal(null);
+            loadMapIntoRuntime(
+              generateDungeonMap({
+                difficulty: 'hell',
+                globalFloor: 25,
+                mapTier: mapStone.mapTier ?? 1,
+                mapBiome: mapStone.mapBiome,
+                mapModifiers: {
+                  quantBonus: mapStone.mapQuantBonus ?? 50,
+                  rarityBonus: mapStone.mapRarityBonus ?? 60,
+                  monsterDmgMult: 1 + (mapStone.mapMonsterDmg ?? 20) / 100,
+                  monsterHpMult: 1 + (mapStone.mapMonsterHp ?? 30) / 100,
+                  labels: [mapStone.uniquePowerText ?? '']
+                }
+              }),
+              activeChar
+            );
+          }}
+          onLaunchPinnacleBoss={() => {
+            mutateAccount((prev) => ({
+              ...prev,
+              apostleKeys: {
+                famine: Math.max(0, prev.apostleKeys.famine - 1),
+                pestilence: Math.max(0, prev.apostleKeys.pestilence - 1),
+                war: Math.max(0, prev.apostleKeys.war - 1),
+                death: Math.max(0, prev.apostleKeys.death - 1)
+              }
+            }));
+            setModal(null);
+            loadMapIntoRuntime(generateDungeonMap({ difficulty: 'hell', globalFloor: 25, isPinnacle: true }), activeChar);
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
+    </div>
+  );
+};
+
+function drawMinimap(cvs: HTMLCanvasElement | null, rt: DungeonCombatRuntime) {
+  if (!cvs) return;
+  const ctx = cvs.getContext('2d');
+  if (!ctx) return;
+  const w = cvs.width;
+  const h = cvs.height;
+  ctx.fillStyle = '#08070c';
+  ctx.fillRect(0, 0, w, h);
+
+  const map = rt.map;
+  const scale = Math.min(w / map.width, h / map.height);
+  const ox = Math.floor((w - map.width * scale) / 2);
+  const oy = Math.floor((h - map.height * scale) / 2);
+
+  for (let y = 0; y < map.height; y++) {
+    for (let x = 0; x < map.width; x++) {
+      if (map.visibility[y][x] === 0) continue;
+      const t = map.tiles[y][x];
+      if (t === 'wall') ctx.fillStyle = map.visibility[y][x] === 2 ? '#594e5e' : '#312b36';
+      else if (t === 'hazard') ctx.fillStyle = '#c94a29';
+      else ctx.fillStyle = map.visibility[y][x] === 2 ? '#29242e' : '#18151c';
+      ctx.fillRect(ox + x * scale, oy + y * scale, Math.ceil(scale), Math.ceil(scale));
+    }
+  }
+
+  // Portals & Shrines on Minimap
+  for (const p of map.props) {
+    const tx = Math.floor(p.x / map.tileSize);
+    const ty = Math.floor(p.y / map.tileSize);
+    if (!map.isTown && (map.visibility[ty]?.[tx] ?? 0) === 0) continue;
+    if (p.kind === 'portal_next' || p.kind === 'npc_waypoint') {
+      ctx.fillStyle = '#c56eff';
+      ctx.fillRect(ox + tx * scale - 1, oy + ty * scale - 1, 4, 4);
+    } else if (p.kind.startsWith('shrine_') && !p.opened) {
+      ctx.fillStyle = '#ffd859';
+      ctx.fillRect(ox + tx * scale - 1, oy + ty * scale - 1, 3, 3);
+    }
+  }
+
+  // Legendary / Set Loot Stars on Minimap!
+  for (const l of rt.groundLoots) {
+    if (l.kind === 'equip' && (l.equip?.rarity === 'legendary' || l.equip?.rarity === 'set' || l.equip?.rarity === 'runeword')) {
+      const lx = ox + (l.x / map.tileSize) * scale;
+      const ly = oy + (l.y / map.tileSize) * scale;
+      ctx.fillStyle = l.equip.rarity === 'set' ? '#38ff88' : '#ff9124';
+      ctx.fillRect(lx - 2, ly - 2, 5, 5);
+    }
+  }
+
+  // Visible Monsters & Boss
+  for (const m of rt.monsters) {
+    if (m.hp <= 0) continue;
+    const tx = Math.floor(m.x / map.tileSize);
+    const ty = Math.floor(m.y / map.tileSize);
+    if (!map.isTown && (map.visibility[ty]?.[tx] ?? 0) !== 2) continue;
+    ctx.fillStyle = m.tier === 'boss' ? '#ff2942' : m.tier === 'rare' ? '#ffe04d' : '#d64545';
+    const sz = m.tier === 'boss' ? 5 : 2.5;
+    ctx.fillRect(ox + tx * scale - 1, oy + ty * scale - 1, sz, sz);
+  }
+
+  // Player Green Dot
+  const px = ox + (rt.playerX / map.tileSize) * scale;
+  const py = oy + (rt.playerY / map.tileSize) * scale;
+  ctx.fillStyle = '#4dff88';
+  ctx.fillRect(px - 2, py - 2, 4.5, 4.5);
+}
