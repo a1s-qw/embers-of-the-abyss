@@ -327,3 +327,77 @@ test('stat bonuses from removed words and auras cannot survive a refresh', () =>
   assert.ok(!rt.stats.activeRunewordIds.has('rw_enigma'));
   assert.ok(rt.stats.allSkillsBonus < 3);
 });
+test('WASD movement works across standard, Shift/CapsLock, non-QWERTY, and Chinese IME (229 / full-width) inputs', () => {
+  const { resolveMoveKey, resolveActionCode } = mod('engine/combatEngine');
+  const { rt, c } = setup();
+  const startX = rt.playerX;
+  const startY = rt.playerY;
+
+  // 1. Standard WASD & Shift/CapsLock uppercase
+  assert.equal(rt.pressKeyEvent({ key: 'w', code: 'KeyW', keyCode: 87 }), 'KeyW');
+  rt.update(0.1, c, 1280, 712);
+  assert.ok(rt.playerY < startY, 'W moves player up');
+  rt.releaseKeyEvent({ key: 'W', code: 'KeyW', keyCode: 87 });
+  assert.equal(rt.keysDown.size, 0);
+
+  // 2. Non-QWERTY (e.g. Dvorak: W is on physical Comma; E is on physical KeyD and must NOT move right)
+  assert.equal(resolveMoveKey({ key: 'w', code: 'Comma' }), 'KeyW');
+  assert.equal(resolveMoveKey({ key: 'e', code: 'KeyD' }), null);
+  assert.equal(resolveActionCode({ key: 'e', code: 'KeyD' }), 'KeyE');
+
+  // 3. Chinese IME (key === 'Process', keyCode === 229, code === 'KeyD') + swallowed keyup safety expiry
+  const beforeImeX = rt.playerX;
+  assert.equal(rt.pressKeyEvent({ key: 'Process', code: 'KeyD', keyCode: 229, isComposing: true }), 'KeyD');
+  rt.update(0.05, c, 1280, 712);
+  assert.ok(rt.playerX > beforeImeX, 'IME-intercepted D still moves player right');
+  for (let i = 0; i < 12; i++) rt.update(0.05, c, 1280, 712);
+  assert.ok(!rt.keysDown.has('KeyD'), 'Swallowed IME keyup auto-expires cleanly');
+
+  // 4. Full-width WASD & empty e.code fallback to keyCode
+  assert.equal(resolveMoveKey({ key: 'ａ', code: '' }), 'KeyA');
+  assert.equal(resolveMoveKey({ key: '', code: '', keyCode: 83 }), 'KeyS');
+
+  // 5. Dash follows held WASD direction even when mouse aims right
+  rt.mouseScreenX = 1200;
+  rt.mouseScreenY = 356;
+  rt.pressKeyEvent({ key: 'a', code: 'KeyA' });
+  rt.triggerDash();
+  assert.ok(rt.dashVx < -400, 'Dash follows held A (left) direction');
+  rt.releaseKeyEvent({ key: 'a', code: 'KeyA' });
+});
+test('right-click / mouse-gesture / side-button navigation guard and stuck-button self-healing behave deterministically', () => {
+  const {
+    isBlockedBrowserMouseButton,
+    reconcileNavGuardState,
+    resolveActionCode,
+    syncHeldMouseButtons
+  } = mod('engine/combatEngine');
+
+  // LMB (0) allowed; Middle (1), Right (2), Back (3), Forward (4) blocked from browser navigation/autoscroll
+  assert.equal(isBlockedBrowserMouseButton(0), false);
+  for (const btn of [1, 2, 3, 4]) {
+    assert.equal(isBlockedBrowserMouseButton(btn), true);
+  }
+
+  // Bounded 2-entry history buffer absorbs single and double rapid right-drag Back gestures without growing unbounded
+  assert.deepEqual(reconcileNavGuardState(null), [1, 2]);
+  assert.deepEqual(reconcileNavGuardState({}), [1, 2]);
+  assert.deepEqual(reconcileNavGuardState({ embersGuard: 1 }), [2]);
+  assert.deepEqual(reconcileNavGuardState({ embersGuard: 2 }), []);
+
+  // Self-heal stuck LMB/RMB when browser gesture/menu swallows mouseup, while preserving held KeyX
+  const holder = { mouseLeftDown: true, mouseRightDown: true };
+  syncHeldMouseButtons(holder, 0);
+  assert.equal(holder.mouseLeftDown, false);
+  assert.equal(holder.mouseRightDown, false);
+  holder.mouseRightDown = true;
+  syncHeldMouseButtons(holder, 2);
+  assert.equal(holder.mouseRightDown, true);
+
+  // KeyX (RMB keyboard mirror) and Tab action resolution
+  assert.equal(resolveActionCode({ key: 'x', code: 'KeyX' }), 'KeyX');
+  assert.equal(resolveActionCode({ key: 'ｘ', code: '' }), 'KeyX');
+  assert.equal(resolveActionCode({ key: 'Tab', code: 'Tab', keyCode: 9 }), 'Tab');
+});
+
+

@@ -3,7 +3,16 @@ import { ASSET_MANIFEST } from './data/assetManifest';
 import { ALL_SKILLS, CLASS_META } from './data/skillsData';
 import { assetCache } from './engine/assetsLoader';
 import { soundEngine } from './engine/audio';
-import { DungeonCombatRuntime, HudSnapshot, NpcPanelKind } from './engine/combatEngine';
+import {
+  DungeonCombatRuntime,
+  HudSnapshot,
+  NpcPanelKind,
+  isBlockedBrowserMouseButton,
+  isImeKeyEvent,
+  reconcileNavGuardState,
+  resolveActionCode,
+  syncHeldMouseButtons
+} from './engine/combatEngine';
 import { DungeonMap, generateDungeonMap, generateTownMap } from './engine/dungeonGen';
 import {
   createNewCharacter,
@@ -42,21 +51,73 @@ export const App: React.FC = () => {
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [currentDiff, setCurrentDiff] = useState<DifficultyId>('normal');
   const [showTownMap, setShowTownMap] = useState(false);
+  const [imeWarning, setImeWarning] = useState(false);
+  const [navGuardWarning, setNavGuardWarning] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const runtimeRef = useRef<DungeonCombatRuntime | null>(null);
   const accountRef = useRef<AccountSaveState>(account);
   const modalRef = useRef<ActiveModal>(modal);
+  const imeWarnTimerRef = useRef<number | null>(null);
+  const navWarnTimerRef = useRef<number | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
   const pointer = useRef<{ x: number; y: number } | null>(null);
+
+  const focusGameCanvas = () => {
+    const active = document.activeElement as HTMLElement | null;
+    if (active && active !== canvasRef.current && typeof active.blur === 'function') {
+      const tag = active.tagName;
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+        active.blur();
+      }
+    }
+    canvasRef.current?.focus({ preventScroll: true });
+  };
+
+  const flagImeInterference = () => {
+    setImeWarning(true);
+    if (imeWarnTimerRef.current !== null) window.clearTimeout(imeWarnTimerRef.current);
+    imeWarnTimerRef.current = window.setTimeout(() => {
+      setImeWarning(false);
+      imeWarnTimerRef.current = null;
+    }, 5500);
+  };
+
+  const flagNavGuardIntercept = () => {
+    setNavGuardWarning(true);
+    if (navWarnTimerRef.current !== null) window.clearTimeout(navWarnTimerRef.current);
+    navWarnTimerRef.current = window.setTimeout(() => {
+      setNavGuardWarning(false);
+      navWarnTimerRef.current = null;
+    }, 6500);
+  };
+
+  const ensureHistoryGuard = (currentState: unknown) => {
+    try {
+      const steps = reconcileNavGuardState(currentState);
+      for (const embersGuard of steps) {
+        window.history.pushState({ embersGuard }, '', window.location.href);
+      }
+    } catch {
+      // Ignore if sandboxed history API is restricted
+    }
+  };
+
   const resetInput = () => {
     const rt = runtimeRef.current;
     if (!rt) return;
     rt.keysDown.clear();
+    rt.imeKeyTimers.clear();
     rt.mouseLeftDown = rt.mouseRightDown = false;
   };
-  useEffect(() => { if (modal) resetInput(); }, [modal]);
+  useEffect(() => {
+    if (modal) {
+      resetInput();
+    } else if (screen === 'play') {
+      requestAnimationFrame(() => focusGameCanvas());
+    }
+  }, [modal, screen]);
   modalRef.current = modal;
 
   const activeChar: CharacterSave =
@@ -89,10 +150,11 @@ export const App: React.FC = () => {
   };
 
   const loadMapIntoRuntime = (map: DungeonMap, charSnap: CharacterSave) => {
+    const prevHeldKeys = runtimeRef.current && !modalRef.current ? new Set(runtimeRef.current.keysDown) : null;
     setCurrentDiff(map.difficulty);
     setHud(null);
     setShowTownMap(false);
-    runtimeRef.current = new DungeonCombatRuntime(map, charSnap, {
+    const nextRt = new DungeonCombatRuntime(map, charSnap, {
       onMutateAccount: mutateAccount,
       onOpenNpcPanel: (panel) => setModal({ type: 'town', tab: panel }),
       onRequestFloorChange: (mode) => {
@@ -162,11 +224,20 @@ export const App: React.FC = () => {
         }
       }
     });
+    if (prevHeldKeys) {
+      prevHeldKeys.forEach((k) => nextRt.keysDown.add(k));
+    }
+    runtimeRef.current = nextRt;
   };
 
   const enterGame = (charToPlay: CharacterSave) => {
+    const active = document.activeElement as HTMLElement | null;
+    if (active && typeof active.blur === 'function') active.blur();
     soundEngine.unlock();
     setModal(null);
+    setImeWarning(false);
+    setNavGuardWarning(false);
+    ensureHistoryGuard(window.history.state);
     setScreen('play');
     loadMapIntoRuntime(generateTownMap(charToPlay.highestDifficulty), charToPlay);
   };
@@ -174,30 +245,98 @@ export const App: React.FC = () => {
   // Main 60FPS Game Loop & Input Bindings
   useEffect(() => {
     if (screen !== 'play') return;
+    ensureHistoryGuard(window.history.state);
+    requestAnimationFrame(() => focusGameCanvas());
+
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el.isContentEditable);
+    };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.code === 'Escape') {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableTarget(e.target)) return;
+
+      // 1. Movement keys (WASD primary + Arrow keys) MUST register even on key-repeat and suppress browser quick-find
+      if (!modalRef.current && runtimeRef.current) {
+        const moveKey = runtimeRef.current.pressKeyEvent(e);
+        if (moveKey) {
+          e.preventDefault();
+          if (isImeKeyEvent(e)) {
+            flagImeInterference();
+            focusGameCanvas();
+          }
+          return;
+        }
+      }
+
+      if (isImeKeyEvent(e) && !modalRef.current) {
+        flagImeInterference();
+        focusGameCanvas();
+      }
+
+      const actionCode = resolveActionCode(e);
+
+      // Prevent Tab from jumping keyboard focus out of the game to the browser address bar
+      if (actionCode === 'Tab') {
+        e.preventDefault();
+        if (!e.repeat && !modalRef.current && runtimeRef.current?.map.isTown) {
+          setShowTownMap((v) => !v);
+        }
+        return;
+      }
+
+      // Allow holding X as a gesture-free keyboard mirror for Right-Click Skill (Slot 1)
+      if (actionCode === 'KeyX' && !modalRef.current && runtimeRef.current) {
+        e.preventDefault();
+        const rt = runtimeRef.current;
+        const curAcc = accountRef.current;
+        const curChar = curAcc.characters.find((c) => c.id === curAcc.activeCharId) ?? curAcc.characters[0];
+        if (!curChar.dead) {
+          rt.keysDown.add('KeyX');
+          rt.mouseRightDown = true;
+          if (!e.repeat) {
+            const cvs = canvasRef.current;
+            if (cvs) {
+              const { x, y } = rt.screenToWorld(cvs.clientWidth, cvs.clientHeight);
+              rt.castSkillSlot(1, curChar, x, y);
+            }
+          }
+        }
+        return;
+      }
+
+      // 2. One-shot action & modal hotkeys skip OS key-repeat
+      if (e.repeat) return;
+
+      if (actionCode === 'Escape') {
         setModal((m) => (m ? null : m));
         return;
       }
-      if (e.code === 'KeyI' || e.code === 'KeyB') {
+      if (actionCode === 'KeyI' || actionCode === 'KeyB') {
+        e.preventDefault();
         setModal((m) => (m?.type === 'inventory' ? null : { type: 'inventory' }));
         return;
       }
-      if (e.code === 'KeyK') {
+      if (actionCode === 'KeyK') {
+        e.preventDefault();
         setModal((m) => (m?.type === 'skills' && m.tab === 'skills' ? null : { type: 'skills', tab: 'skills' }));
         return;
       }
-      if (e.code === 'KeyT') {
+      if (actionCode === 'KeyT' || actionCode === 'KeyP') {
+        e.preventDefault();
         setModal((m) => (m?.type === 'skills' && m.tab === 'tree' ? null : { type: 'skills', tab: 'tree' }));
         return;
       }
-      if (e.code === 'KeyF') {
+      if (actionCode === 'KeyF' || actionCode === 'KeyC') {
+        e.preventDefault();
         setModal((m) => (m?.type === 'town' && m.tab === 'blacksmith' ? null : { type: 'town', tab: 'blacksmith' }));
         return;
       }
-      if (e.code === 'KeyM') {
+      if (actionCode === 'KeyM') {
+        e.preventDefault();
         setModal((m) => (m?.type === 'town' && m.tab === 'waypoint' ? null : { type: 'town', tab: 'waypoint' }));
         return;
       }
@@ -205,22 +344,25 @@ export const App: React.FC = () => {
       if (modalRef.current) return;
       const rt = runtimeRef.current;
       if (!rt) return;
-      rt.keysDown.add(e.code);
 
       const curAcc = accountRef.current;
       const curChar = curAcc.characters.find((c) => c.id === curAcc.activeCharId) ?? curAcc.characters[0];
       if (curChar.dead) return;
-      if (e.code === 'Space') {
+      if (actionCode === 'Space') {
         e.preventDefault();
         rt.triggerDash();
-      } else if (e.code === 'KeyQ') {
+      } else if (actionCode === 'KeyQ') {
+        e.preventDefault();
         rt.useFlask('hp');
-      } else if (e.code === 'Digit5' || e.code === 'KeyR') {
+      } else if (actionCode === 'Digit5' || actionCode === 'KeyR') {
+        e.preventDefault();
         rt.useFlask('mp');
-      } else if (e.code === 'KeyE') {
+      } else if (actionCode === 'KeyE') {
+        e.preventDefault();
         if (!rt.interactNearestProp(curChar)) rt.pickupNearest();
-      } else if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(e.code)) {
-        const slotIdx = Number(e.code.replace('Digit', '')) + 1; // Digit1 -> slot 2, Digit4 -> slot 5
+      } else if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(actionCode)) {
+        e.preventDefault();
+        const slotIdx = Number(actionCode.replace('Digit', '')) + 1; // Digit1 -> slot 2, Digit4 -> slot 5
         const cvs = canvasRef.current;
         if (cvs) {
           const { x, y } = rt.screenToWorld(cvs.clientWidth, cvs.clientHeight);
@@ -230,19 +372,114 @@ export const App: React.FC = () => {
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
-      runtimeRef.current?.keysDown.delete(e.code);
+      const rt = runtimeRef.current;
+      if (!rt) return;
+      rt.releaseKeyEvent(e);
+      if (resolveActionCode(e) === 'KeyX') {
+        rt.keysDown.delete('KeyX');
+        rt.mouseRightDown = false;
+      }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
+    const handleCompositionStart = (e: CompositionEvent) => {
+      if (modalRef.current || isEditableTarget(e.target)) return;
+      flagImeInterference();
+      focusGameCanvas();
+    };
+
+    // Block native context menu everywhere in play screen (without stopPropagation so React Inventory right-click still fires)
+    const handleContextMenu = (e: MouseEvent) => {
+      if (!isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    // Block Mouse4/Mouse5 browser Back/Forward, Middle-click autoscroll, and non-editable RMB native actions
+    const handleGlobalMouseDown = (e: MouseEvent) => {
+      if (e.button === 1 || e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        if (e.button === 3 || e.button === 4) flagNavGuardIntercept();
+      } else if (e.button === 2 && !isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+
     const releaseMouse = (e: MouseEvent) => {
+      if (isBlockedBrowserMouseButton(e.button) && !isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
       const rt = runtimeRef.current;
       if (!rt) return;
       if (e.button === 0) rt.mouseLeftDown = false;
       if (e.button === 2) rt.mouseRightDown = false;
     };
-    window.addEventListener('mouseup', releaseMouse);
-    window.addEventListener('blur', resetInput);
+
+    const handleAuxClick = (e: MouseEvent) => {
+      if (isBlockedBrowserMouseButton(e.button) && !isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    // Prevent browser "Super Drag" from opening HUD icons or text in a new tab
+    const handleDragStart = (e: DragEvent) => {
+      if (!isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    // Prevent Shift+Wheel (browser Back/Forward) and Ctrl+Wheel (page zoom) on the game canvas
+    const handleWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) {
+        e.preventDefault();
+        return;
+      }
+      if (!modalRef.current && (e.target === canvasRef.current || e.shiftKey)) {
+        e.preventDefault();
+      }
+    };
+
+    // Absorb browser-level Right-Click Mouse Gestures (e.g. Edge/360/QQ Right-Drag-Left = History Back) in-place without leaving the game
+    const handlePopState = (e: PopStateEvent) => {
+      if (runtimeRef.current) {
+        runtimeRef.current.mouseRightDown = false;
+        runtimeRef.current.mouseLeftDown = false;
+      }
+      ensureHistoryGuard(e.state);
+      flagNavGuardIntercept();
+      focusGameCanvas();
+    };
+
+    // Last-resort guard against mouse gestures that try to close tab or jump to an external URL mid-session
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    const handleWindowBlur = () => {
+      window.setTimeout(() => {
+        if (document.hidden || !document.hasFocus()) {
+          resetInput();
+        }
+      }, 0);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) resetInput();
+    };
+
+    window.addEventListener('keydown', handleKeyDown, { capture: true });
+    window.addEventListener('keyup', handleKeyUp, { capture: true });
+    window.addEventListener('compositionstart', handleCompositionStart, { capture: true });
+    window.addEventListener('contextmenu', handleContextMenu, { capture: true });
+    window.addEventListener('mousedown', handleGlobalMouseDown, { capture: true });
+    window.addEventListener('mouseup', releaseMouse, { capture: true });
+    window.addEventListener('auxclick', handleAuxClick, { capture: true });
+    window.addEventListener('dragstart', handleDragStart, { capture: true });
+    window.addEventListener('wheel', handleWheel, { passive: false, capture: true });
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     let animId = 0;
     let lastTs = performance.now();
@@ -299,10 +536,19 @@ export const App: React.FC = () => {
     animId = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(animId);
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('mouseup', releaseMouse);
-      window.removeEventListener('blur', resetInput);
+      window.removeEventListener('keydown', handleKeyDown, { capture: true });
+      window.removeEventListener('keyup', handleKeyUp, { capture: true });
+      window.removeEventListener('compositionstart', handleCompositionStart, { capture: true });
+      window.removeEventListener('contextmenu', handleContextMenu, { capture: true });
+      window.removeEventListener('mousedown', handleGlobalMouseDown, { capture: true });
+      window.removeEventListener('mouseup', releaseMouse, { capture: true });
+      window.removeEventListener('auxclick', handleAuxClick, { capture: true });
+      window.removeEventListener('dragstart', handleDragStart, { capture: true });
+      window.removeEventListener('wheel', handleWheel, { capture: true });
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       resetInput();
     };
   }, [screen]);
@@ -315,10 +561,12 @@ export const App: React.FC = () => {
   };
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
     soundEngine.unlock();
+    focusGameCanvas();
     const rt = runtimeRef.current;
     const cvs = canvasRef.current;
-    if (!rt || !cvs || modal || activeChar.dead || e.button === 1) return;
+    if (!rt || !cvs || modal || activeChar.dead || e.button === 1 || e.button === 3 || e.button === 4) return;
     positionMouse(rt, cvs, e.clientX, e.clientY);
     const { x, y } = rt.screenToWorld(cvs.clientWidth, cvs.clientHeight);
     if (e.button === 0 && !e.shiftKey && rt.clickTarget(activeChar, x, y)) return;
@@ -508,7 +756,7 @@ export const App: React.FC = () => {
               </button>
 
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.55, marginTop: 'auto' }}>
-                操作指南：<code>WASD</code> 走位 ｜ <code>鼠标左/右键</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
+                操作指南：<code>WASD</code> 走位 ｜ <code>左键</code>、<code>右键 / X</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
               </div>
             </section>
           </div>
@@ -523,16 +771,58 @@ export const App: React.FC = () => {
   const xpPct = hud ? Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpNeed)) * 100)) : 0;
 
   return (
-    <div className="game-root" onContextMenu={(e) => e.preventDefault()}>
+    <div
+      className="game-root"
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target && target.closest('button') && !modalRef.current) {
+          requestAnimationFrame(() => focusGameCanvas());
+        }
+      }}
+    >
       <canvas
         ref={canvasRef}
         className="game-canvas"
+        tabIndex={0}
+        onPointerDown={(e) => {
+          if (e.button === 0 || e.button === 2) {
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore if synthetic/unsupported pointerId
+            }
+          }
+        }}
+        onPointerUp={(e) => {
+          try {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          } catch {
+            // Ignore
+          }
+        }}
+        onPointerCancel={(e) => {
+          const rt = runtimeRef.current;
+          if (rt) {
+            rt.mouseLeftDown = false;
+            if (!rt.keysDown.has('KeyX')) rt.mouseRightDown = false;
+          }
+          try {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          } catch {
+            // Ignore
+          }
+        }}
         onMouseDown={handleCanvasMouseDown}
-
         onMouseMove={(e) => {
           const rt = runtimeRef.current;
           const cvs = canvasRef.current;
           if (!rt || !cvs) return;
+          syncHeldMouseButtons(rt, rt.keysDown.has('KeyX') ? e.buttons | 2 : e.buttons);
           positionMouse(rt, cvs, e.clientX, e.clientY);
         }}
       />
@@ -540,6 +830,16 @@ export const App: React.FC = () => {
       {/* TOP-LEFT HERO PORTRAIT, ALERTS & TOWN DPS DUMMY METER */}
       <div className="hud-top-left">
         {saveFailed && <div role="alert">本地存档写入失败，请导出备份</div>}
+        {imeWarning && (
+          <div className="ime-tip-badge" role="status">
+            ⌨️ 检测到中文输入法拦截字母键：请按 <strong>Shift</strong> 切换英文，WASD 移动更流畅
+          </div>
+        )}
+        {navGuardWarning && (
+          <div className="ime-tip-badge" role="status">
+            🛡️ 已拦截浏览器右键手势/侧键跳页！右键技能也可按 <strong>X</strong> 键释放（或关闭浏览器「鼠标手势」）
+          </div>
+        )}
         <div className="hero-badge">
           <div className="hero-level-pill">Lv.{activeChar.level}</div>
           <div>
@@ -740,20 +1040,21 @@ export const App: React.FC = () => {
         {/* Center Stone-Carved Skill & Flask Console */}
         <div className="center-console">
           <div className="console-row">
-            {['左键', '右键', '1', '2', '3', '4'].map((keyLbl, idx) => {
+            {['左键', '右键/X', '1', '2', '3', '4'].map((keyLbl, idx) => {
               const sk = ALL_SKILLS.find((s) => s.id === activeChar.hotbar[idx]);
               const cd = hud?.skillCds[idx] ?? 0;
               const granted = sk?.id === 'ar_blink' && hasEnigma(activeChar);
               const locked = sk && !granted && (activeChar.level < sk.unlockCharLvl || sk.classId !== activeChar.classId);
+              const extraHint = idx === 1 ? ' [鼠标右键 或 X键释放]' : '';
               return (
                 <div
                   key={keyLbl}
                   className="skill-slot"
-                  title={sk ? `${sk.name} (点击打开技能书更换)` : '点击装配技能'}
+                  title={sk ? `${sk.name}${extraHint} (点击打开技能书更换)` : '点击装配技能'}
                   onClick={() => setModal({ type: 'skills', tab: 'skills' })}
                 >
                   <span className="slot-keybind">{keyLbl}</span>
-                  {sk && <img src={sk.icon} alt={sk.name} style={{ opacity: locked ? 0.35 : 1 }} />}
+                  {sk && <img src={sk.icon} alt={sk.name} draggable={false} style={{ opacity: locked ? 0.35 : 1 }} />}
                   {locked && sk && (
                     <div className="slot-cd-mask" style={{ fontSize: '0.66rem', color: '#ff8a8a' }}>
                       {sk.classId !== activeChar.classId ? '需谜团' : 'Lv.' + sk.unlockCharLvl}

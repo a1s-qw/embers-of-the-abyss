@@ -210,6 +210,154 @@ export interface HudSnapshot {
 
 export type NpcPanelKind = 'blacksmith' | 'runemaster' | 'gambler' | 'stash' | 'waypoint';
 
+export type MoveKeyCode = 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
+
+export interface KeyLikeEvent {
+  code?: string;
+  key?: string;
+  keyCode?: number;
+  which?: number;
+  isComposing?: boolean;
+}
+
+const FULLWIDTH_MOVE_MAP: Record<string, MoveKeyCode> = {
+  'ｗ': 'KeyW', 'Ｗ': 'KeyW',
+  'ａ': 'KeyA', 'Ａ': 'KeyA',
+  'ｓ': 'KeyS', 'Ｓ': 'KeyS',
+  'ｄ': 'KeyD', 'Ｄ': 'KeyD'
+};
+
+const MOVE_CODE_SET = new Set<string>([
+  'KeyW', 'KeyA', 'KeyS', 'KeyD',
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'
+]);
+
+export function isImeKeyEvent(e: KeyLikeEvent): boolean {
+  const kc = e.keyCode ?? e.which ?? 0;
+  return Boolean(e.isComposing || kc === 229 || e.key === 'Process');
+}
+
+export function resolveMoveKey(e: KeyLikeEvent): MoveKeyCode | null {
+  const rawKey = e.key ?? '';
+  if (rawKey === 'ArrowUp' || rawKey === 'Up') return 'ArrowUp';
+  if (rawKey === 'ArrowDown' || rawKey === 'Down') return 'ArrowDown';
+  if (rawKey === 'ArrowLeft' || rawKey === 'Left') return 'ArrowLeft';
+  if (rawKey === 'ArrowRight' || rawKey === 'Right') return 'ArrowRight';
+
+  if (FULLWIDTH_MOVE_MAP[rawKey]) return FULLWIDTH_MOVE_MAP[rawKey];
+
+  if (rawKey.length === 1 && ((rawKey >= 'a' && rawKey <= 'z') || (rawKey >= 'A' && rawKey <= 'Z'))) {
+    const lower = rawKey.toLowerCase();
+    if (lower === 'w') return 'KeyW';
+    if (lower === 'a') return 'KeyA';
+    if (lower === 's') return 'KeyS';
+    if (lower === 'd') return 'KeyD';
+    return null;
+  }
+
+  if (e.code && MOVE_CODE_SET.has(e.code)) {
+    return e.code as MoveKeyCode;
+  }
+
+  const kc = e.keyCode ?? e.which ?? 0;
+  if (kc === 87) return 'KeyW';
+  if (kc === 65) return 'KeyA';
+  if (kc === 83) return 'KeyS';
+  if (kc === 68) return 'KeyD';
+  if (kc === 38) return 'ArrowUp';
+  if (kc === 40) return 'ArrowDown';
+  if (kc === 37) return 'ArrowLeft';
+  if (kc === 39) return 'ArrowRight';
+
+  return null;
+}
+
+export function collectMoveKeysForRelease(e: KeyLikeEvent): string[] {
+  const out = new Set<string>();
+  const resolved = resolveMoveKey(e);
+  if (resolved) out.add(resolved);
+  if (e.code) out.add(e.code);
+  const rawKey = e.key ?? '';
+  if (rawKey) {
+    out.add(rawKey);
+    const lower = rawKey.toLowerCase();
+    out.add(lower);
+    if (lower === 'w' || FULLWIDTH_MOVE_MAP[rawKey] === 'KeyW') out.add('KeyW');
+    if (lower === 'a' || FULLWIDTH_MOVE_MAP[rawKey] === 'KeyA') out.add('KeyA');
+    if (lower === 's' || FULLWIDTH_MOVE_MAP[rawKey] === 'KeyS') out.add('KeyS');
+    if (lower === 'd' || FULLWIDTH_MOVE_MAP[rawKey] === 'KeyD') out.add('KeyD');
+  }
+  const kc = e.keyCode ?? e.which ?? 0;
+  if (kc === 87) out.add('KeyW');
+  if (kc === 65) out.add('KeyA');
+  if (kc === 83) out.add('KeyS');
+  if (kc === 68) out.add('KeyD');
+  if (kc === 38) out.add('ArrowUp');
+  if (kc === 40) out.add('ArrowDown');
+  if (kc === 37) out.add('ArrowLeft');
+  if (kc === 39) out.add('ArrowRight');
+  return Array.from(out);
+}
+
+export function resolveActionCode(e: KeyLikeEvent): string {
+  const rawKey = e.key ?? '';
+  const kc = e.keyCode ?? e.which ?? 0;
+  if (rawKey === 'Escape' || rawKey === 'Esc' || e.code === 'Escape' || kc === 27) return 'Escape';
+  if (rawKey === ' ' || rawKey === 'Spacebar' || e.code === 'Space' || kc === 32) return 'Space';
+  if (rawKey === 'Tab' || e.code === 'Tab' || kc === 9) return 'Tab';
+
+  const fullwidthMap: Record<string, string> = {
+    'ｉ': 'KeyI', 'Ｉ': 'KeyI', 'ｂ': 'KeyB', 'Ｂ': 'KeyB',
+    'ｋ': 'KeyK', 'Ｋ': 'KeyK', 'ｔ': 'KeyT', 'Ｔ': 'KeyT',
+    'ｆ': 'KeyF', 'Ｆ': 'KeyF', 'ｍ': 'KeyM', 'Ｍ': 'KeyM',
+    'ｑ': 'KeyQ', 'Ｑ': 'KeyQ', 'ｒ': 'KeyR', 'Ｒ': 'KeyR',
+    'ｅ': 'KeyE', 'Ｅ': 'KeyE', 'ｐ': 'KeyP', 'Ｐ': 'KeyP',
+    'ｃ': 'KeyC', 'Ｃ': 'KeyC', 'ｘ': 'KeyX', 'Ｘ': 'KeyX',
+    '１': 'Digit1', '２': 'Digit2', '３': 'Digit3', '４': 'Digit4', '５': 'Digit5'
+  };
+  if (fullwidthMap[rawKey]) return fullwidthMap[rawKey];
+
+  if (rawKey.length === 1 && ((rawKey >= 'a' && rawKey <= 'z') || (rawKey >= 'A' && rawKey <= 'Z'))) {
+    return 'Key' + rawKey.toUpperCase();
+  }
+  if (rawKey.length === 1 && rawKey >= '1' && rawKey <= '5') {
+    return 'Digit' + rawKey;
+  }
+  if (e.code) {
+    if (e.code.startsWith('Numpad') && e.code.length === 7 && e.code[6] >= '1' && e.code[6] <= '5') {
+      return 'Digit' + e.code[6];
+    }
+    return e.code;
+  }
+  if (kc >= 65 && kc <= 90) return 'Key' + String.fromCharCode(kc);
+  if (kc >= 49 && kc <= 53) return 'Digit' + String.fromCharCode(kc);
+  return '';
+}
+
+export function isBlockedBrowserMouseButton(button: number): boolean {
+  // 1: middle autoscroll, 2: right contextmenu/gesture, 3: browser Back side button, 4: browser Forward side button
+  return button === 1 || button === 2 || button === 3 || button === 4;
+}
+
+export function reconcileNavGuardState(state: unknown): number[] {
+  const guardVal =
+    state && typeof state === 'object' && 'embersGuard' in state
+      ? (state as { embersGuard?: unknown }).embersGuard
+      : undefined;
+  if (guardVal === 2) return [];
+  if (guardVal === 1) return [2];
+  return [1, 2];
+}
+
+export function syncHeldMouseButtons(
+  target: { mouseLeftDown: boolean; mouseRightDown: boolean },
+  buttonsMask: number | undefined
+): void {
+  if (typeof buttonsMask !== 'number') return;
+  if ((buttonsMask & 1) === 0) target.mouseLeftDown = false;
+  if ((buttonsMask & 2) === 0) target.mouseRightDown = false;
+}
+
 const ELEMENT_COLORS: Record<ElementType, string> = {
   physical: '#f0d9b5',
   fire: '#ff6a2b',
@@ -272,6 +420,7 @@ export class DungeonCombatRuntime {
   public afterimages: { x: number; y: number; life: number }[] = [];
 
   public keysDown = new Set<string>();
+  public imeKeyTimers = new Map<string, number>();
   public mouseLeftDown = false;
   public mouseRightDown = false;
   public mouseScreenX = 0;
@@ -649,12 +798,42 @@ export class DungeonCombatRuntime {
     }
   }
 
+  public pressKeyEvent(e: KeyLikeEvent): MoveKeyCode | null {
+    const moveKey = resolveMoveKey(e);
+    if (!moveKey) return null;
+    this.keysDown.add(moveKey);
+    if (isImeKeyEvent(e)) {
+      this.imeKeyTimers.set(moveKey, 0.55);
+    } else {
+      this.imeKeyTimers.delete(moveKey);
+    }
+    return moveKey;
+  }
+
+  public releaseKeyEvent(e: KeyLikeEvent): void {
+    for (const k of collectMoveKeysForRelease(e)) {
+      this.keysDown.delete(k);
+      this.imeKeyTimers.delete(k);
+    }
+  }
+
+  public getMoveVector(): { mx: number; my: number } {
+    let mx = 0;
+    let my = 0;
+    if (this.keysDown.has('KeyW') || this.keysDown.has('w') || this.keysDown.has('W') || this.keysDown.has('ArrowUp')) my -= 1;
+    if (this.keysDown.has('KeyS') || this.keysDown.has('s') || this.keysDown.has('S') || this.keysDown.has('ArrowDown')) my += 1;
+    if (this.keysDown.has('KeyA') || this.keysDown.has('a') || this.keysDown.has('A') || this.keysDown.has('ArrowLeft')) mx -= 1;
+    if (this.keysDown.has('KeyD') || this.keysDown.has('d') || this.keysDown.has('D') || this.keysDown.has('ArrowRight')) mx += 1;
+    return { mx, my };
+  }
+
   public triggerDash() {
     if (this.frozenFor > 0 || this.dashCd > 0) return;
     this.dashCd = Math.max(1.1, 2.2 * (1 - this.stats.cdr * 0.5));
     this.dashTimer = 0.2;
     this.iframeTimer = 0.28;
-    const angle = this.aimAngle;
+    const { mx, my } = this.getMoveVector();
+    const angle = mx !== 0 || my !== 0 ? Math.atan2(my, mx) : this.aimAngle;
     this.dashVx = Math.cos(angle) * 490;
     this.dashVy = Math.sin(angle) * 490;
     soundEngine.playDash();
@@ -2147,7 +2326,20 @@ export class DungeonCombatRuntime {
       this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.mpRegen * townMult * clampedDt);
     }
 
-    // Player Movement (WASD / Arrow keys + Dash burst)
+    // Expire keys that were pressed during IME composition if the OS IME swallowed keyup
+    if (this.imeKeyTimers.size > 0) {
+      for (const [k, remain] of Array.from(this.imeKeyTimers.entries())) {
+        const next = remain - clampedDt;
+        if (next <= 0) {
+          this.imeKeyTimers.delete(k);
+          this.keysDown.delete(k);
+        } else {
+          this.imeKeyTimers.set(k, next);
+        }
+      }
+    }
+
+    // Player Movement (WASD primary + Arrow keys fallback + Dash burst)
     const { x: worldMouseX, y: worldMouseY } = this.screenToWorld(canvasW, canvasH);
     this.aimAngle = Math.atan2(worldMouseY - this.playerY, worldMouseX - this.playerX);
     this.updateFacingFromAngle(this.aimAngle);
@@ -2162,12 +2354,7 @@ export class DungeonCombatRuntime {
       this.afterimages.push({ x: this.playerX, y: this.playerY, life: 0.18 });
       updateFOV(this.map, this.playerX, this.playerY, 11);
     } else {
-      let mx = 0;
-      let my = 0;
-      if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) my -= 1;
-      if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) my += 1;
-      if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) mx -= 1;
-      if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) mx += 1;
+      const { mx, my } = this.getMoveVector();
 
       if (mx !== 0 || my !== 0) {
         const len = Math.hypot(mx, my);
