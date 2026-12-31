@@ -24,5 +24,13 @@ jobs:
         if: success() || steps.tests.outcome == 'failure'
         run: |
           npm install --no-save --no-audit --no-fund playwright-core@1.55.0
+          mkdir -p ~/.local/share/fonts
+          curl -fsSL --retry 2 https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf -o ~/.local/share/fonts/NotoSansCJKsc-Regular.otf
+          fc-cache -f ~/.local/share/fonts
           node server.js &
           node tests/v31.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: embers-3.1-web
+          path: dist
+          retention-days: 14

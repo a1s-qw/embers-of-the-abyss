@@ -14,7 +14,7 @@ export function Journey({rt, char, open}: {rt:DungeonCombatRuntime; char:Charact
   const cues = [
     ['试试身手', '按 WASD 向下走，靠近金色标记的木桩。'],
     ['第一击', '瞄准木桩，按住鼠标左键攻击。近战需要贴近。'],
-    ['避开冲击', '红圈收拢前，按方向键 + 空格冲出去。练习不会扣血。'],
+    ['避开冲击', '红圈蓄满前，按方向键 + 空格冲出去。练习不会扣血。'],
     hasDrop ? ['拾取手套', '靠近光点再按一次 E，把手套收入行囊。']
       : ['守望者的礼物', '跟随金色箭头，走近补给箱后按 E 开箱。'],
     ['穿戴装备', '按 I 打开行囊，双击手套穿戴，再按 Esc 返回。'],
@@ -23,12 +23,13 @@ export function Journey({rt, char, open}: {rt:DungeonCombatRuntime; char:Charact
   ];
   const remaining = BAG_CAPACITY - char.inventory.length;
   const boss = rt.monsters.some(m=>m.tier==='boss' && m.hp>0);
-  const hidden = rt.groundLoots.filter(l=>!rt.visibleLoot(l)).length;
+  const hidden = preferences.filter ? rt.groundLoots.filter(l=>
+    rt.map.visibility[Math.floor(l.y/rt.map.tileSize)]?.[Math.floor(l.x/rt.map.tileSize)] && !rt.visibleLoot(l)).length : 0;
   return <aside className="journey">
     {remaining <= 4 && <div className="bag-warning">装备 {char.inventory.length}/{BAG_CAPACITY} · {remaining > 0 ? '仅余 '+remaining+' 格' : '行囊已满'} · I 整理</div>}
     {!!hidden && <div className="filter-count">已隐藏 {hidden} 件 · 按住 Z 查看</div>}
     {step < GUIDE_DONE && <section className="mentor" data-step={step}>
-      <header><img alt="" src={ASSET_MANIFEST.items.helmets[3]} />余烬守望者 <span>{step+1} / 7</span>
+      <header><img alt="" src={ASSET_MANIFEST.items.shields[0]} />余烬守望者 <span>{step+1} / 7</span>
         <button onClick={()=>rt.training.go(GUIDE_DONE)}>跳过</button>
       </header>
       <div className="guide-progress"><i style={{width:(step+1)*100/7+'%'}} /></div>
@@ -108,7 +109,7 @@ export function Survey({rt, close, paint}: PanelProps & {paint: (el:HTMLCanvasEl
         </div>
       </div>
       <p role="status">{notice || '点击已探索的地面或右侧地点标记路线。金色虚线只指路，请留意陷阱。'}</p>
-      <div className="legend"><span>◆ 自己</span><span>◆ 传送门</span><span>◆ 宝箱与祭坛</span><span>◆ 敌人</span></div>
+      <div className="legend"><span>◆ 自己</span><span>◆ 传送门</span><span>◆ 宝箱与祭坛</span><span>◆ 敌人</span><span>◆ 商人</span></div>
     </section>
   </div>;
 }

@@ -68,3 +68,7 @@
   .game-root .dummy-meter, .game-root .minimap-box {display:none;}
   .journey { bottom:100px; }
 }
+.legend span:nth-child(5) { color:#7be2f4; }
+.game-root .quick-menu-bar button:last-child { grid-column: -2; }
+.game-root .in-town .quick-menu-bar button:last-child { grid-column: 1/-1; }
+.game-root .quick-menu-bar button:focus-visible, .mentor button:focus-visible { outline:2px solid #ffe098; }

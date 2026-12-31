@@ -50,6 +50,7 @@ try {
   await page.keyboard.press('o');
   await page.locator('.options-panel').waitFor();
   await page.locator('.loot-rule select').selectOption('2');
+  await snap('options');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Tab');
   await page.locator('.survey').waitFor();
@@ -78,6 +79,7 @@ try {
   await page.getByText('一键整理').click();
   await page.locator('.bag-controls input').fill('手套');
   assert.equal(await page.locator('.bag-grid img').count(),1);
+  await snap('inventory');
   await page.locator('.bag-grid img').first().dblclick();
   await page.keyboard.press('Escape');
   await step(5);
@@ -161,6 +163,28 @@ try {
   await page.keyboard.up('a');
   const diagonal = await position('diagonal');
   assert.ok(diagonal.x<closed.x && diagonal.y<closed.y);
+  for (const [n,width,height] of [[1,1024,600],[2,1440,900]]) {
+    await page.getByText('角色选单',{exact:true}).click();
+    await page.setViewportSize({width,height});
+    await page.locator('.class-pick-card').nth(n).click();
+    await page.getByText('创建新角色并立即启程').click();
+    await step(0);
+    await frames(6);
+    const spawn = await position('new class '+n);
+    assert.equal(spawn.x,580);
+    assert.equal(spawn.y,460);
+    const fxStart=await page.evaluate(()=>window.fxFrames);
+    await page.mouse.click(spawn.sx,spawn.sy+172);
+    await step(2);
+    await page.waitForFunction(before=>window.fxFrames>before,fxStart);
+    await snap('class'+n);
+    await page.getByText('跳过',{exact:true}).click();
+    await page.keyboard.press('o');
+    await page.locator('.options-panel').waitFor();
+    assert.equal(await page.locator('.loot-rule select').inputValue(),'2');
+    await page.keyboard.press('Escape');
+    console.log('Class passed',n,width,height);
+  }
   assert.deepEqual(errors,[]);
 } catch (e) {
   console.log('failed scene', (await page.locator('body').innerText()).slice(0,550));

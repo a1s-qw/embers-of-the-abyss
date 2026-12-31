@@ -20,8 +20,8 @@
   --rarity-set: hsl(142, 82%, 56%);
   --rarity-legendary: hsl(26, 96%, 58%);
   --rarity-runeword: hsl(32, 95%, 64%);
-  --font-title: 'Cinzel', 'Noto Serif SC', serif;
-  --font-body: 'Noto Serif SC', serif;
+  --font-title: 'Cinzel', 'Noto Serif SC', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', serif;
+  --font-body: 'Noto Serif SC', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans CJK SC', serif;
   --font-mono: 'JetBrains Mono', monospace;
 }
 
