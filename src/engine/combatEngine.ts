@@ -238,6 +238,8 @@ export function isImeKeyEvent(e: KeyLikeEvent): boolean {
 }
 
 export function resolveMoveKey(e: KeyLikeEvent): MoveKeyCode | null {
+  // During composition the reported letter can belong to the IME, not the physical key.
+  if (isImeKeyEvent(e) && e.code && MOVE_CODE_SET.has(e.code)) return e.code as MoveKeyCode;
   const rawKey = e.key ?? '';
   if (rawKey === 'ArrowUp' || rawKey === 'Up') return 'ArrowUp';
   if (rawKey === 'ArrowDown' || rawKey === 'Down') return 'ArrowDown';
@@ -420,6 +422,8 @@ export class DungeonCombatRuntime {
   public afterimages: { x: number; y: number; life: number }[] = [];
 
   public keysDown = new Set<string>();
+  // A press and release can both arrive before the next animation frame.
+  private pendingMoves = new Set<MoveKeyCode>();
   public imeKeyTimers = new Map<string, number>();
   public mouseLeftDown = false;
   public mouseRightDown = false;
@@ -801,6 +805,7 @@ export class DungeonCombatRuntime {
   public pressKeyEvent(e: KeyLikeEvent): MoveKeyCode | null {
     const moveKey = resolveMoveKey(e);
     if (!moveKey) return null;
+    if (!this.keysDown.has(moveKey)) this.pendingMoves.add(moveKey);
     this.keysDown.add(moveKey);
     if (isImeKeyEvent(e)) {
       this.imeKeyTimers.set(moveKey, 0.55);
@@ -817,13 +822,20 @@ export class DungeonCombatRuntime {
     }
   }
 
-  public getMoveVector(): { mx: number; my: number } {
+  public resetInput() {
+    this.keysDown.clear();
+    this.pendingMoves.clear();
+    this.imeKeyTimers.clear();
+    this.mouseLeftDown = this.mouseRightDown = false;
+  }
+
+  public getMoveVector(keys: ReadonlySet<string> = this.keysDown): { mx: number; my: number } {
     let mx = 0;
     let my = 0;
-    if (this.keysDown.has('KeyW') || this.keysDown.has('w') || this.keysDown.has('W') || this.keysDown.has('ArrowUp')) my -= 1;
-    if (this.keysDown.has('KeyS') || this.keysDown.has('s') || this.keysDown.has('S') || this.keysDown.has('ArrowDown')) my += 1;
-    if (this.keysDown.has('KeyA') || this.keysDown.has('a') || this.keysDown.has('A') || this.keysDown.has('ArrowLeft')) mx -= 1;
-    if (this.keysDown.has('KeyD') || this.keysDown.has('d') || this.keysDown.has('D') || this.keysDown.has('ArrowRight')) mx += 1;
+    if (keys.has('KeyW') || keys.has('w') || keys.has('W') || keys.has('ArrowUp')) my -= 1;
+    if (keys.has('KeyS') || keys.has('s') || keys.has('S') || keys.has('ArrowDown')) my += 1;
+    if (keys.has('KeyA') || keys.has('a') || keys.has('A') || keys.has('ArrowLeft')) mx -= 1;
+    if (keys.has('KeyD') || keys.has('d') || keys.has('D') || keys.has('ArrowRight')) mx += 1;
     return { mx, my };
   }
 
@@ -2354,12 +2366,19 @@ export class DungeonCombatRuntime {
       this.afterimages.push({ x: this.playerX, y: this.playerY, life: 0.18 });
       updateFOV(this.map, this.playerX, this.playerY, 11);
     } else {
-      const { mx, my } = this.getMoveVector();
+      // Sample short taps exactly once. Held keys keep their normal frame-based speed.
+      const keys = this.pendingMoves.size ? new Set([...this.keysDown, ...this.pendingMoves]) : this.keysDown;
+      const { mx, my } = this.getMoveVector(keys);
 
       if (mx !== 0 || my !== 0) {
         const len = Math.hypot(mx, my);
         const speed = 158 * this.stats.moveSpeedMult;
-        this.movePlayer((mx / len) * speed * clampedDt, (my / len) * speed * clampedDt);
+        const tapOnly = this.pendingMoves.size > 0 && !this.keysDown.size;
+        const step = speed * (tapOnly ? Math.max(clampedDt, 1 / 30) : clampedDt);
+        this.movePlayer((mx / len) * step, (my / len) * step);
+        if (!this.mouseLeftDown && !this.mouseRightDown && this.swingAnim <= 0) {
+          this.updateFacingFromAngle(Math.atan2(my, mx));
+        }
         this.isMoving = true;
         this.playerAnimTime += clampedDt * 9;
         updateFOV(this.map, this.playerX, this.playerY, 11);
@@ -2368,6 +2387,9 @@ export class DungeonCombatRuntime {
         this.playerAnimTime += clampedDt * 4;
       }
     }
+
+    // Discard taps made during a dash or freeze instead of replaying them afterwards.
+    this.pendingMoves.clear();
 
     // Environmental hazard tile tick
     const ptx = Math.floor(this.playerX / TILE_SIZE);
@@ -2449,9 +2471,11 @@ export class DungeonCombatRuntime {
     }
     this.floatingTexts = this.floatingTexts.filter((f) => f.life > 0);
 
-    // Smooth camera tracking
-    this.cameraX += (this.playerX - this.cameraX) * Math.min(1, clampedDt * 11);
-    this.cameraY += (this.playerY - this.cameraY) * Math.min(1, clampedDt * 11);
+    // Let the hero walk on screen before scrolling. Keep more sight range ahead in combat.
+    const marginX = Math.min(canvasW * 0.16, this.map.isTown ? 180 : 92);
+    const marginY = Math.min(canvasH * 0.14, this.map.isTown ? 110 : 64);
+    this.cameraX = Math.max(this.playerX - marginX, Math.min(this.cameraX, this.playerX + marginX));
+    this.cameraY = Math.max(this.playerY - marginY, Math.min(this.cameraY, this.playerY + marginY));
   }
 
   // Cache one reverse BFS for all pursuing enemies until the player changes tile.

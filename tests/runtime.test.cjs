@@ -400,4 +400,77 @@ test('right-click / mouse-gesture / side-button navigation guard and stuck-butto
   assert.equal(resolveActionCode({ key: 'Tab', code: 'Tab', keyCode: 9 }), 'Tab');
 });
 
+test('WASD taps between frames move exactly once, including IME input, and reset cancels pending movement', () => {
+  const { rt, c } = setup();
+  const tick = () => rt.update(1 / 120, c, 1280, 712);
+  for (const [key, dx, dy, facing] of [
+    ['w', 0, -1, 'up'], ['a', -1, 0, 'left'], ['s', 0, 1, 'down'], ['d', 1, 0, 'right']
+  ]) {
+    const x = rt.playerX, y = rt.playerY;
+    const code = 'Key' + key.toUpperCase();
+    rt.pressKeyEvent({ key, code });
+    rt.releaseKeyEvent({ key, code });
+    assert.equal(rt.keysDown.size, 0);
+    tick();
+    assert.equal(Math.sign(rt.playerX - x), dx);
+    assert.equal(Math.sign(rt.playerY - y), dy);
+    assert.equal(rt.facing, facing);
+    const end = [rt.playerX, rt.playerY];
+    tick();
+    assert.deepEqual([rt.playerX, rt.playerY], end);
+  }
+  const before = rt.playerX;
+  const ime = { key: 'e', code: 'KeyA', isComposing: true, keyCode: 229 };
+  rt.pressKeyEvent(ime);
+  rt.releaseKeyEvent(ime);
+  tick();
+  assert.ok(rt.playerX < before);
+  const stopped = rt.playerX;
+  rt.pressKeyEvent(ime);
+  rt.resetInput();
+  tick();
+  assert.equal(rt.playerX, stopped);
+  assert.equal(rt.imeKeyTimers.size, 0);
+});
 
+test('walking moves the hero on screen, follows at the camera boundary and stops without recentering', () => {
+  const { rt, c } = setup();
+  const start = rt.playerX;
+  const tick = () => rt.update(1 / 60, c, 1280, 712);
+  rt.pressKeyEvent({ key: 'd' });
+  for (let i = 0; i < 25; i++) tick();
+  assert.ok(rt.playerX > start + 40);
+  assert.equal(rt.cameraX, start);
+  for (let i = 0; i < 55; i++) tick();
+  assert.ok(rt.cameraX > start);
+  assert.ok(rt.playerX - rt.cameraX <= 180);
+  rt.releaseKeyEvent({ key: 'd' });
+  const end = [rt.playerX, rt.cameraX];
+  for (let i = 0; i < 30; i++) tick();
+  assert.deepEqual([rt.playerX, rt.cameraX], end);
+  rt.update(1 / 60, c, 600, 400);
+  assert.ok(rt.playerX - rt.cameraX <= 96);
+});
+
+test('opposed keys cancel, diagonal walking stays normalized and frozen taps are discarded', () => {
+  const { rt, c } = setup();
+  const tick = () => rt.update(1 / 60, c, 1280, 712);
+  const x = rt.playerX, y = rt.playerY;
+  rt.pressKeyEvent({ key: 'a' });
+  rt.pressKeyEvent({ key: 'd' });
+  tick();
+  assert.equal(rt.playerX, x);
+  rt.releaseKeyEvent({ key: 'a' });
+  rt.pressKeyEvent({ key: 'w' });
+  tick();
+  assert.ok(rt.playerX > x && rt.playerY < y);
+  assert.ok(Math.abs(Math.hypot(rt.playerX - x, rt.playerY - y) - 158 * rt.stats.moveSpeedMult / 60) < 1e-6);
+  rt.resetInput();
+  const end = [rt.playerX, rt.playerY];
+  rt.frozenFor = 0.01;
+  rt.pressKeyEvent({ key: 'a' });
+  rt.releaseKeyEvent({ key: 'a' });
+  tick();
+  tick();
+  assert.deepEqual([rt.playerX, rt.playerY], end);
+});
