@@ -1,0 +1,216 @@
+{
+  "fx": {
+    "slash": {
+      "id": "melee/double-slash",
+      "w": 128,
+      "h": 84,
+      "x": 34,
+      "y": 72,
+      "top": 0,
+      "n": 13
+    },
+    "hit": {
+      "id": "impacts/blunt-hit",
+      "w": 128,
+      "h": 88,
+      "x": 64,
+      "y": 72,
+      "top": 84,
+      "n": 13
+    },
+    "crit": {
+      "id": "impacts/crit-hit",
+      "w": 128,
+      "h": 81,
+      "x": 50,
+      "y": 63,
+      "top": 172,
+      "n": 13
+    },
+    "smash": {
+      "id": "impacts/ground-slam",
+      "w": 128,
+      "h": 92,
+      "x": 64,
+      "y": 73,
+      "top": 253,
+      "n": 13
+    },
+    "frost": {
+      "id": "ice/frost-nova",
+      "w": 128,
+      "h": 85,
+      "x": 64,
+      "y": 67,
+      "top": 345,
+      "n": 13
+    },
+    "fire": {
+      "id": "explosions/big-explosion",
+      "w": 128,
+      "h": 107,
+      "x": 64,
+      "y": 93,
+      "top": 430,
+      "n": 13
+    },
+    "bolt": {
+      "id": "lightning/lightning-strike",
+      "w": 116,
+      "h": 128,
+      "x": 58,
+      "y": 111,
+      "top": 537,
+      "n": 13
+    },
+    "dust": {
+      "id": "impacts/blunt-hit",
+      "w": 128,
+      "h": 88,
+      "x": 64,
+      "y": 72,
+      "top": 665,
+      "n": 13
+    },
+    "dash": {
+      "id": "arcane/blink-out",
+      "w": 128,
+      "h": 90,
+      "x": 64,
+      "y": 75,
+      "top": 753,
+      "n": 13
+    },
+    "gold": {
+      "id": "pickups/collect-burst",
+      "w": 112,
+      "h": 108,
+      "x": 56,
+      "y": 94,
+      "top": 843,
+      "n": 13
+    },
+    "poison": {
+      "id": "nature/acid-splash",
+      "w": 128,
+      "h": 81,
+      "x": 64,
+      "y": 70,
+      "top": 951,
+      "n": 13
+    },
+    "arcane": {
+      "id": "arcane/arcane-orb",
+      "w": 128,
+      "h": 105,
+      "x": 64,
+      "y": 98,
+      "top": 1032,
+      "n": 12
+    },
+    "arrow": {
+      "id": "impacts/bullet-impact",
+      "w": 128,
+      "h": 84,
+      "x": 98,
+      "y": 71,
+      "top": 1137,
+      "n": 13
+    },
+    "death": {
+      "id": "spawn/disintegrate",
+      "w": 128,
+      "h": 73,
+      "x": 35,
+      "y": 63,
+      "top": 1221,
+      "n": 13
+    }
+  },
+  "sprite": {
+    "knifeSlice": [
+      0,
+      533
+    ],
+    "knifeSlice2": [
+      633,
+      571
+    ],
+    "cloth1": [
+      1303,
+      654
+    ],
+    "drawKnife1": [
+      2057,
+      332
+    ],
+    "handleCoins": [
+      2489,
+      806
+    ],
+    "bookOpen": [
+      3394,
+      157
+    ],
+    "metalClick": [
+      3651,
+      458
+    ],
+    "chop": [
+      4208,
+      250
+    ],
+    "impactMetal_light_000": [
+      4558,
+      373
+    ],
+    "impactMetal_light_001": [
+      5031,
+      257
+    ],
+    "impactMetal_heavy_000": [
+      5388,
+      185
+    ],
+    "impactPunch_medium_000": [
+      5672,
+      452
+    ],
+    "impactPunch_medium_001": [
+      6223,
+      405
+    ],
+    "impactPunch_heavy_000": [
+      6728,
+      667
+    ],
+    "impactWood_light_000": [
+      7494,
+      275
+    ],
+    "impactWood_heavy_000": [
+      7869,
+      318
+    ],
+    "impactGlass_light_000": [
+      8286,
+      231
+    ],
+    "impactGlass_heavy_000": [
+      8617,
+      249
+    ],
+    "impactBell_heavy_000": [
+      8965,
+      1300
+    ],
+    "impactSoft_medium_000": [
+      10365,
+      133
+    ],
+    "impactPlank_medium_000": [
+      10597,
+      789
+    ]
+  }
+}
