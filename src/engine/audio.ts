@@ -49,8 +49,10 @@ class RetroAudioEngine {
     if (!ctx || this.loading || this.bank || !this.sfxEnabled) return;
     this.loading = true;
     import('howler').then(({ Howl }) => {
+      const cues: Record<string, [number, number]> = {};
+      for (const [name, [offset, duration]] of Object.entries(sprite)) cues[name] = [offset, duration];
       this.bank = new Howl({
-        src: ['/assets/embers/armory.mp3'], sprite: sprite as Record<string, [number, number]>,
+        src: ['/assets/embers/armory.mp3'], sprite: cues,
         pool: 10, onloaderror: () => { this.bank?.unload(); this.bank = undefined; }
       });
     }).catch(() => { /* Existing synthesized cues remain available. */ })

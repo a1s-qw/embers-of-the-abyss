@@ -1,0 +1,70 @@
+.game-root .hud-top-right { max-width: 31vw; gap: 7px; }
+.game-root .quick-menu-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: none; width:min(294px,31vw); gap:4px; }
+.game-root .quick-menu-bar button { font-size:12px; padding:5px 3px; background:#19151aeb; white-space:nowrap; }
+.game-root .quick-menu-bar button:hover { background:#513c24; border-color:#dea85b; }
+.journey { position:absolute; left:14px; bottom:132px; width:min(304px,30vw); z-index:11; display:grid; gap:6px; pointer-events:none; }
+.mentor, .objective, .bag-warning, .filter-count {
+  background:linear-gradient(110deg,#211c1af7,#131118e8); color:#f8ebd2;
+  border:1px solid #725635; border-left:3px solid #d8a35e;
+  padding:10px 12px; box-shadow:0 6px 16px #0007; text-align:left;
+  font-size:13px; line-height:1.65; text-shadow:0 1px 2px #000;
+}
+.mentor header, .journal header, .journal footer, .loot-rule, .bag-controls, .flags { display:flex; align-items:center; gap:8px; }
+.mentor img { width:28px; image-rendering:pixelated; }
+.mentor header, .mentor strong, .objective b, .journal strong, .bag-info, .filter-count { color:#ffd488; }
+.mentor header { font-weight:700; }
+.mentor header span { font-variant-numeric:tabular-nums; color:#d3b593; font-weight:400; }
+.mentor button { margin-left:auto; color:#e3ceac; background:none; border:0; font:inherit; font-size:12px; padding:4px; }
+.mentor button, .objective { pointer-events:auto; cursor:pointer; }
+.mentor button:hover, .objective:hover { color:white; background:#44342b; }
+.guide-progress { margin:7px 0; height:2px; background:#513f30; }
+.guide-progress i { display:block; height:100%; background:#e7ab55; transition: width 240ms ease; }
+.bag-warning { border-left-color:#ff8056; color:#ffb48a; }
+.objective, .filter-count, .bag-warning { padding:5px 9px; }
+.objective kbd { color:#cbb791; }
+.journal { width:min(910px,96vw); max-height:92vh; padding:clamp(12px,2vw,26px); overflow:auto; color:#e9ddca;
+  background:radial-gradient(ellipse at top,#32271d,#171419 75%); border:1px solid #a9814c; box-shadow:inset 0 0 0 4px #110e0c,0 20px 80px #000d; }
+.journal header { padding-bottom:12px; justify-content:space-between; border-bottom:1px solid #795634; }
+.journal h2 { font-size:20px; margin:0; color:#ffde9d; }
+.journal p { color:#c3b5a1; font-size:13px; line-height:1.6; margin:12px 0; }
+.journal footer { justify-content:space-between; gap:8px; }
+.journal input { accent-color:#dfae6a; cursor:pointer; }
+.options-panel { max-width:486px; }
+.range-row { display:grid; grid-template-columns:80px 1fr 48px; gap:12px; font-size:14px; padding:7px 0; align-items:center; }
+.range-row input { width:100%; min-width:0; }
+.range-row output { text-align:right; font-variant-numeric:tabular-nums; color:#ebc589; }
+.flags { margin:12px 0; flex-wrap:wrap; justify-content:space-between; font-size:13px; }
+.flags input { vertical-align:middle; margin-right:5px; }
+.loot-rule { justify-content:space-between; border-top:1px solid #584434; padding-top:14px; font-size:14px; }
+.loot-rule select, .bag-controls select, .bag-controls input { background:#100d11; color:#f0d8ad; border:1px solid #6f5234; padding:6px; min-width:0; }
+.bag-controls { flex-wrap:wrap; font-size:13px; }
+.bag-controls input { width:120px; }
+.bag-info { font-size:12px; line-height:1.6; }
+.map-layout { display:grid; grid-template-columns:1fr 190px; gap:16px; margin-top:14px; }
+.map-layout canvas { width:100%; min-width:0; cursor:crosshair; border:1px solid #584531; image-rendering:pixelated; }
+.destinations { display:flex; flex-direction:column; gap:7px; max-height:48vh; overflow:auto; }
+.destinations button { text-align:left; padding:8px; }
+.legend { display:flex; flex-wrap:wrap; font-size:13px; gap:12px; }
+.legend span:nth-child(1) { color:#4dff88; }
+.legend span:nth-child(2) { color:#c56eff; }
+.legend span:nth-child(3) { color:#ffd859; }
+.legend span:nth-child(4) { color:#ff7676; }
+@media (max-height:760px), (max-width:1100px) {
+  .game-root .in-town .minimap-box { display:none; }
+  .game-root .hud-top-right:not(.in-town) .minimap-box { order:1; }
+  .journey { bottom:116px; }
+  .mentor { font-size:12px; padding:6px 9px; }
+  .game-root .dummy-meter { font-size:11px; padding:5px; }
+  .game-root .hud-top-left { gap:4px; }
+  .game-root .quick-menu-bar { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@media (max-width:780px) {
+  .game-root .quick-menu-bar { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .map-layout { grid-template-columns: 1fr; }
+  .destinations { max-height:18vh; }
+  .journey { width:42vw; }
+}
+@media (max-height:540px) {
+  .game-root .dummy-meter, .game-root .minimap-box {display:none;}
+  .journey { bottom:100px; }
+}

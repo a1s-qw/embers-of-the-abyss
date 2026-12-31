@@ -1,3 +1,5 @@
+import { Journey, Settings, Survey } from './components/AdventureHUD';
+import { GUIDE_DONE } from './engine/adventure';
 import React, { useEffect, useRef, useState } from 'react';
 import { ASSET_MANIFEST } from './data/assetManifest';
 import { ALL_SKILLS, CLASS_META } from './data/skillsData';
@@ -30,6 +32,7 @@ import { hasEnigma } from './engine/statsCalc';
 
 type ActiveModal =
   | null
+  | { type: 'survey' | 'settings' }
   | { type: 'inventory' }
   | { type: 'skills'; tab: 'skills' | 'tree' }
   | { type: 'town'; tab: NpcPanelKind };
@@ -50,7 +53,6 @@ export const App: React.FC = () => {
   const [modal, setModal] = useState<ActiveModal>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [currentDiff, setCurrentDiff] = useState<DifficultyId>('normal');
-  const [showTownMap, setShowTownMap] = useState(false);
   const [imeWarning, setImeWarning] = useState(false);
   const [navGuardWarning, setNavGuardWarning] = useState(false);
 
@@ -110,6 +112,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (modal) {
       resetInput();
+      soundEngine.menu();
     } else if (screen === 'play') {
       requestAnimationFrame(() => focusGameCanvas());
     }
@@ -149,7 +152,6 @@ export const App: React.FC = () => {
     const previous = !modalRef.current ? runtimeRef.current : null;
     setCurrentDiff(map.difficulty);
     setHud(null);
-    setShowTownMap(false);
     const nextRt = new DungeonCombatRuntime(map, charSnap, {
       onMutateAccount: mutateAccount,
       onOpenNpcPanel: (panel) => setModal({ type: 'town', tab: panel }),
@@ -254,6 +256,11 @@ export const App: React.FC = () => {
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if ((e.key === 'Escape' || (e.code === 'KeyO' && modalRef.current?.type === 'settings')) && modalRef.current) {
+        e.preventDefault();
+        setModal(null);
+        return;
+      }
       if (isEditableTarget(e.target)) return;
 
       // 1. Movement keys (WASD primary + Arrow keys) MUST register even on key-repeat and suppress browser quick-find
@@ -277,12 +284,18 @@ export const App: React.FC = () => {
 
       const actionCode = resolveActionCode(e);
 
-      // Prevent Tab from jumping keyboard focus out of the game to the browser address bar
-      if (actionCode === 'Tab') {
+      if (actionCode === 'KeyZ' && !modalRef.current && runtimeRef.current) {
         e.preventDefault();
-        if (!e.repeat && !modalRef.current && runtimeRef.current?.map.isTown) {
-          setShowTownMap((v) => !v);
-        }
+        runtimeRef.current.revealLoot = true;
+        return;
+      }
+      if (actionCode === 'Tab' && (!modalRef.current || modalRef.current.type === 'survey')) {
+        e.preventDefault();
+        if (!e.repeat) setModal(m=>m ? null : {type:'survey'});
+        return;
+      }
+      if (actionCode === 'KeyO' && (!modalRef.current || modalRef.current.type === 'settings')) {
+        if (!e.repeat) setModal(m=>m ? null : {type:'settings'});
         return;
       }
 
@@ -373,6 +386,7 @@ export const App: React.FC = () => {
       const rt = runtimeRef.current;
       if (!rt) return;
       rt.releaseKeyEvent(e);
+      if (resolveActionCode(e) === 'KeyZ') rt.revealLoot = false;
       if (resolveActionCode(e) === 'KeyX') {
         rt.keysDown.delete('KeyX');
         rt.mouseRightDown = false;
@@ -507,6 +521,7 @@ export const App: React.FC = () => {
         hudTick += dt;
         if (hudTick >= 0.08) {
           hudTick = 0;
+          rt.training.sync(curChar);
           setHud(rt.getHudSnapshot(curChar, width, height));
           drawMinimap(minimapRef.current, rt);
         }
@@ -576,7 +591,7 @@ export const App: React.FC = () => {
           <header className="title-header">
             <h1>深渊余烬：像素刷宝录</h1>
             <div className="title-subtitle">
-              EMBERS OF THE ABYSS · 三大职业升华 × 36技能108符文 × 124分阶词缀与30符文之语 × 百级异界终局
+              EMBERS OF THE ABYSS　/　3.1 深渊回响 · 三大职业升华 × 36技能108符文 × 124分阶词缀与30符文之语 × 百级异界终局
             </div>
           </header>
 
@@ -748,7 +763,7 @@ export const App: React.FC = () => {
               </button>
 
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.55, marginTop: 'auto' }}>
-                操作指南：<code>WASD</code> 走位 ｜ <code>左键</code>、<code>右键 / X</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
+                操作指南：<code>Tab</code> 地图导航 ｜ <code>O</code> 设置 ｜ <code>WASD</code> 走位 ｜ <code>左键</code>、<code>右键 / X</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
               </div>
             </section>
           </div>
@@ -941,17 +956,14 @@ export const App: React.FC = () => {
 
       {/* TOP-RIGHT FOG-OF-WAR MINIMAP & QUICK ACTION BUTTONS */}
       <div className={runtimeRef.current?.map.isTown ? 'hud-top-right in-town' : 'hud-top-right'}>
-        <div className={showTownMap ? 'minimap-box expanded' : 'minimap-box'}>
+        <div className="minimap-box">
           <canvas ref={minimapRef} width={172} height={124} style={{ display: 'block' }} />
           <div className="minimap-label">{runtimeRef.current?.map.title}</div>
         </div>
 
         <div className="quick-menu-bar">
-          {runtimeRef.current?.map.isTown && (
-            <button className="menu-btn compact-map" aria-expanded={showTownMap} onClick={() => setShowTownMap(v => !v)}>
-              {showTownMap ? '收起地图' : '小地图'}
-            </button>
-          )}
+          <button className="menu-btn" onClick={() => setModal({type:'survey'})}>地图 [Tab]</button>
+          <button className="menu-btn" onClick={() => setModal({type:'settings'})}>设置 [O]</button>
           <button className="menu-btn" onClick={() => setModal({ type: 'inventory' })}>
             背包 [I]
           </button>
@@ -978,7 +990,11 @@ export const App: React.FC = () => {
           )}
           <button
             className="menu-btn"
-            onClick={() => mutateAccount((p) => ({ ...p, soundEnabled: !p.soundEnabled }))}
+            onClick={() => {
+              soundEngine.sfxEnabled = !account.soundEnabled;
+              soundEngine.unlock();
+              mutateAccount(p => ({...p, soundEnabled:!p.soundEnabled}));
+            }}
             title="音效开关"
           >
             {account.soundEnabled ? '🔊' : '🔇'}
@@ -996,6 +1012,7 @@ export const App: React.FC = () => {
         </div>
       </div>
 
+      {runtimeRef.current && !modal && <Journey rt={runtimeRef.current} char={activeChar} open={()=>setModal({type:'survey'})} />}
       {/* HOVERED GROUND LOOT COMPARISON POPUP */}
       {hud?.hoveredLoot?.equip && !modal && (
         <FloatingItem key={hud.hoveredLoot.id} item={hud.hoveredLoot.equip} char={activeChar} difficulty={currentDiff}
@@ -1118,6 +1135,10 @@ export const App: React.FC = () => {
         </div>
       </div>
 
+      {runtimeRef.current && modal?.type === 'survey' &&
+        <Survey rt={runtimeRef.current} close={()=>setModal(null)} paint={drawMinimap} />}
+      {runtimeRef.current && modal?.type === 'settings' &&
+        <Settings rt={runtimeRef.current} close={()=>setModal(null)} />}
       {/* MODALS */}
       {modal?.type === 'inventory' && (
         <InventoryModal
@@ -1149,6 +1170,8 @@ export const App: React.FC = () => {
           currentDifficulty={currentDiff}
           onMutateAccount={mutateAccount}
           onTravelCampaign={(diff, gf) => {
+            if (runtimeRef.current?.map.isTown && runtimeRef.current.training.step !== GUIDE_DONE)
+              runtimeRef.current.training.go(GUIDE_DONE);
             setModal(null);
             loadMapIntoRuntime(generateDungeonMap({ difficulty: diff, globalFloor: gf }), activeChar);
           }}
@@ -1249,22 +1272,40 @@ function drawMinimap(cvs: HTMLCanvasElement | null, rt: DungeonCombatRuntime) {
     }
   }
 
+  const big = w >= 500;
+  const marker = big ? 10 : 4;
+  if (rt.route.length) {
+    ctx.save();
+    ctx.strokeStyle = '#ffce58';
+    ctx.lineWidth = big ? 3 : 1.4;
+    ctx.setLineDash(big ? [6,4] : [3,1]);
+    ctx.beginPath();
+    ctx.moveTo(ox+rt.playerX/map.tileSize*scale,oy+rt.playerY/map.tileSize*scale);
+    for (const p of rt.route) ctx.lineTo(ox+p.x/map.tileSize*scale,oy+p.y/map.tileSize*scale);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // Portals & Shrines on Minimap
   for (const p of map.props) {
     const tx = Math.floor(p.x / map.tileSize);
     const ty = Math.floor(p.y / map.tileSize);
     if (!map.isTown && (map.visibility[ty]?.[tx] ?? 0) === 0) continue;
-    if (p.kind === 'portal_next' || p.kind === 'npc_waypoint') {
-      ctx.fillStyle = '#c56eff';
-      ctx.fillRect(ox + tx * scale - 1, oy + ty * scale - 1, 4, 4);
-    } else if (p.kind.startsWith('shrine_') && !p.opened) {
-      ctx.fillStyle = '#ffd859';
-      ctx.fillRect(ox + tx * scale - 1, oy + ty * scale - 1, 3, 3);
+    const mx = ox+p.x/map.tileSize*scale, my = oy+p.y/map.tileSize*scale;
+    if (p.kind.startsWith('portal_') || p.kind === 'npc_waypoint') ctx.fillStyle = '#c56eff';
+    else if ((p.kind.startsWith('shrine_') || p.kind.endsWith('chest')) && !p.opened) ctx.fillStyle = '#ffd859';
+    else if (p.kind.startsWith('npc_')) ctx.fillStyle = '#7be2f4';
+    else continue;
+    ctx.fillRect(mx-marker/2,my-marker/2,marker,marker);
+    if (big && map.isTown && p.label) {
+      ctx.font = 'bold 15px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(p.label, mx, my-10);
     }
   }
 
   // Legendary / Set Loot Stars on Minimap!
   for (const l of rt.groundLoots) {
+    if (!map.visibility[Math.floor(l.y/map.tileSize)]?.[Math.floor(l.x/map.tileSize)]) continue;
     if (l.kind === 'equip' && (l.equip?.rarity === 'legendary' || l.equip?.rarity === 'set' || l.equip?.rarity === 'runeword')) {
       const lx = ox + (l.x / map.tileSize) * scale;
       const ly = oy + (l.y / map.tileSize) * scale;
@@ -1280,13 +1321,13 @@ function drawMinimap(cvs: HTMLCanvasElement | null, rt: DungeonCombatRuntime) {
     const ty = Math.floor(m.y / map.tileSize);
     if (!map.isTown && (map.visibility[ty]?.[tx] ?? 0) !== 2) continue;
     ctx.fillStyle = m.tier === 'boss' ? '#ff2942' : m.tier === 'rare' ? '#ffe04d' : '#d64545';
-    const sz = m.tier === 'boss' ? 5 : 2.5;
-    ctx.fillRect(ox + tx * scale - 1, oy + ty * scale - 1, sz, sz);
+    const sz = m.tier === 'boss' ? marker*1.35 : marker*0.7;
+    ctx.fillRect(ox + m.x/map.tileSize*scale - sz/2, oy + m.y/map.tileSize*scale - sz/2, sz, sz);
   }
 
   // Player Green Dot
   const px = ox + (rt.playerX / map.tileSize) * scale;
   const py = oy + (rt.playerY / map.tileSize) * scale;
   ctx.fillStyle = '#4dff88';
-  ctx.fillRect(px - 2, py - 2, 4.5, 4.5);
+  ctx.fillRect(px - marker/2, py - marker/2, marker, marker);
 }

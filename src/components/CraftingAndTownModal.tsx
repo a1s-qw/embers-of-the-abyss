@@ -1,3 +1,4 @@
+import { BAG_CAPACITY, STASH_CAPACITY } from '../engine/adventure';
 import React, { useState } from 'react';
 import {
   ALL_RUNES,
@@ -174,7 +175,7 @@ export const CraftingAndTownModal: React.FC<Props> = ({
       setCraftLog('金币不足！');
       return;
     }
-    if (char.inventory.length >= 40) {
+    if (char.inventory.length >= BAG_CAPACITY) {
       setCraftLog('背包已满 (40/40)，请先清理或分解装备！');
       return;
     }
@@ -205,7 +206,8 @@ export const CraftingAndTownModal: React.FC<Props> = ({
   };
 
   const depositToStash = (item: EquipmentItem) => {
-    if (account.sharedStash.length >= 80) return;
+    if (account.sharedStash.length >= STASH_CAPACITY) { setCraftLog('共享仓库已满，请先取出物品。'); return; }
+    setCraftLog('已存入仓库 · '+item.name);
     soundEngine.playCoin();
     onMutateAccount((prev) => ({
       ...prev,
@@ -217,7 +219,8 @@ export const CraftingAndTownModal: React.FC<Props> = ({
   };
 
   const withdrawFromStash = (item: EquipmentItem) => {
-    if (char.inventory.length >= 40) return;
+    if (char.inventory.length >= BAG_CAPACITY) { setCraftLog('装备行囊已满，请先存入物品。'); return; }
+    setCraftLog('已取出 · '+item.name);
     soundEngine.playCoin();
     onMutateAccount((prev) => ({
       ...prev,
@@ -230,7 +233,7 @@ export const CraftingAndTownModal: React.FC<Props> = ({
 
   const buyAtlasMap = (tier: number) => {
     const cost = 800 + tier * 450;
-    if (tier > char.highestAtlasTier || char.gold < cost || char.inventory.length >= 40) return;
+    if (tier > char.highestAtlasTier || char.gold < cost || char.inventory.length >= BAG_CAPACITY) return;
     soundEngine.playCraft();
     const stone = generateMapStone(tier);
     onMutateAccount((prev) => ({
@@ -388,7 +391,7 @@ export const CraftingAndTownModal: React.FC<Props> = ({
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       {Array.from({ length: 16 }, (_, i) => i + 1).map((t) => {
-                      const allowed = char.highestAtlasTier >= t && char.inventory.length < 40;
+                      const allowed = char.highestAtlasTier >= t && char.inventory.length < BAG_CAPACITY;
                         const cost = 800 + t * 450;
                         return (
                           <button
@@ -630,7 +633,8 @@ export const CraftingAndTownModal: React.FC<Props> = ({
           {tab === 'stash' && (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
               <div className="stone-box">
-                <h3>跨角色共享储物箱 ({account.sharedStash.length}/80) — 点击取出至当前背包</h3>
+                <h3>跨角色共享储物箱 ({account.sharedStash.length}/{STASH_CAPACITY}) — 点击取出至当前背包</h3>
+                <p className="bag-info" role="status">{craftLog}</p>
                 <div className="bag-grid" style={{ marginBottom: 16 }}>
                   {account.sharedStash.map((itm) => (
                     <div key={itm.uid} className={`item-cell r-${itm.rarity}`} title={itm.name} onClick={() => withdrawFromStash(itm)}>
@@ -639,7 +643,7 @@ export const CraftingAndTownModal: React.FC<Props> = ({
                   ))}
                 </div>
 
-                <h3>当前角色背包 ({char.inventory.length}/40) — 点击存入共享仓库</h3>
+                <h3>当前角色背包 ({char.inventory.length}/{BAG_CAPACITY}) — 点击存入共享仓库</h3>
                 <div className="bag-grid">
                   {char.inventory.map((itm) => (
                     <div key={itm.uid} className={`item-cell r-${itm.rarity}`} title={itm.name} onClick={() => depositToStash(itm)}>
