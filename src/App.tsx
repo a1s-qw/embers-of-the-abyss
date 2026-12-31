@@ -105,11 +105,7 @@ export const App: React.FC = () => {
   };
 
   const resetInput = () => {
-    const rt = runtimeRef.current;
-    if (!rt) return;
-    rt.keysDown.clear();
-    rt.imeKeyTimers.clear();
-    rt.mouseLeftDown = rt.mouseRightDown = false;
+    runtimeRef.current?.resetInput();
   };
   useEffect(() => {
     if (modal) {
@@ -150,7 +146,7 @@ export const App: React.FC = () => {
   };
 
   const loadMapIntoRuntime = (map: DungeonMap, charSnap: CharacterSave) => {
-    const prevHeldKeys = runtimeRef.current && !modalRef.current ? new Set(runtimeRef.current.keysDown) : null;
+    const previous = !modalRef.current ? runtimeRef.current : null;
     setCurrentDiff(map.difficulty);
     setHud(null);
     setShowTownMap(false);
@@ -224,8 +220,9 @@ export const App: React.FC = () => {
         }
       }
     });
-    if (prevHeldKeys) {
-      prevHeldKeys.forEach((k) => nextRt.keysDown.add(k));
+    if (previous) {
+      previous.keysDown.forEach((key) => nextRt.keysDown.add(key));
+      previous.imeKeyTimers.forEach((timer, key) => nextRt.imeKeyTimers.set(key, timer));
     }
     runtimeRef.current = nextRt;
   };
@@ -264,6 +261,7 @@ export const App: React.FC = () => {
         const moveKey = runtimeRef.current.pressKeyEvent(e);
         if (moveKey) {
           e.preventDefault();
+          e.stopPropagation();
           if (isImeKeyEvent(e)) {
             flagImeInterference();
             focusGameCanvas();
@@ -455,13 +453,7 @@ export const App: React.FC = () => {
       e.returnValue = '';
     };
 
-    const handleWindowBlur = () => {
-      window.setTimeout(() => {
-        if (document.hidden || !document.hasFocus()) {
-          resetInput();
-        }
-      }, 0);
-    };
+    const handleWindowBlur = () => resetInput();
 
     const handleVisibilityChange = () => {
       if (document.hidden) resetInput();
