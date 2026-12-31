@@ -318,6 +318,8 @@ export interface ComputedStats {
 }
 
 export interface CharacterSave {
+  trainingStep?: number;
+  trainingReward?: boolean;
   id: string;
   name: string;
   classId: ClassId;

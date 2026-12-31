@@ -1,0 +1,26 @@
+name: Check Embers 3.1
+on:
+  push:
+    branches: [codex/embers-v31]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - run: node --check server.js
+      - run: npm run build
+      - run: npm test
+      - name: Check WASD movement in Chrome
+        run: |
+          npm install --no-save --no-audit --no-fund playwright-core@1.55.0
+          node server.js &
+          node tests/v31.mjs

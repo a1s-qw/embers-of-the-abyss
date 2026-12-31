@@ -9,7 +9,7 @@ after(() => fs.rmSync(outDir, { recursive: true, force: true }));
 const roots = ['combatEngine', 'saveStorage'].map(f => 'src/engine/' + f + '.ts');
 const program = ts.createProgram(roots, {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, outDir,
-  strict: true, skipLibCheck: true, types: [], noEmitOnError: true
+  strict: true, resolveJsonModule: true, skipLibCheck: true, types: [], noEmitOnError: true
 });
 const emitted = program.emit();
 assert.ok(!emitted.emitSkipped, emitted.diagnostics.map(d => ts.flattenDiagnosticMessageText(d.messageText, ' ')).join('\n'));
