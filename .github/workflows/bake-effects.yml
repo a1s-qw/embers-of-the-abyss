@@ -1,0 +1,28 @@
+name: Bake public-domain SFX and MIT pixel effects
+on:
+  push:
+    branches: [codex/embers-v31]
+    paths: ['tools/bake-effects.mjs', '.github/workflows/bake-effects.yml']
+permissions:
+  contents: read
+jobs:
+  bake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: |
+          mkdir -p /tmp/bake
+          cd /tmp/bake
+          curl -fsSL --retry 2 https://codeload.github.com/patch-gg/pixelfx/tar.gz/5294518ce7c72e48b6100a744596e0acf57f2826 | tar xz
+          mv pixelfx-* fx
+          curl -fsSL --retry 2 https://codeload.github.com/GeorgeQLe/assets-sfx-combat/tar.gz/9662dc1bed3b06ae753045915f9accfac044c7ce | tar xz
+          mv assets-sfx-combat-* sounds
+          npm install --no-audit --no-fund sharp@0.34.5 @ffmpeg-installer/linux-x64@4.1.0
+          cp "$GITHUB_WORKSPACE/tools/bake-effects.mjs" .
+          node bake-effects.mjs
