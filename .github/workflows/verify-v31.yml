@@ -19,7 +19,9 @@ jobs:
       - run: node --check server.js
       - run: npm run build
       - run: npm test
-      - name: Check WASD movement in Chrome
+        id: tests
+      - name: Exercise new-player journey, controls, navigation and sampled audio in Chrome
+        if: success() || steps.tests.outcome == 'failure'
         run: |
           npm install --no-save --no-audit --no-fund playwright-core@1.55.0
           node server.js &

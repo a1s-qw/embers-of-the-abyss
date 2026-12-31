@@ -474,3 +474,98 @@ test('opposed keys cancel, diagonal walking stays normalized and frozen taps are
   tick();
   assert.deepEqual([rt.playerX, rt.playerY], end);
 });
+
+const { chartRoute, sortBag, showDrop, GUIDE_DONE, TRAINING_CHEST, TRAINING_LOOT } = mod('engine/adventure');
+const { preferences } = mod('engine/preferences');
+const { Feedback, impactKind } = mod('engine/feedback');
+
+test('training runs safely in town, persists its kit and cannot be farmed by replaying', () => {
+  const { rt, current, callbacks } = setup();
+  const train = rt.training;
+  train.go(0);
+  rt.pressKeyEvent({ key:'s' });
+  for (let i=0;i<8;i++) rt.update(.05,current(),1280,712);
+  rt.resetInput();
+  assert.equal(train.step,1);
+  train.go(2);
+  const hp = rt.hp;
+  for (let i=0;i<34;i++) rt.update(.05,current(),1280,712);
+  assert.equal(rt.hp,hp);
+  assert.equal(train.step,2);
+  rt.pressKeyEvent({key:'d'});
+  rt.triggerDash();
+  rt.resetInput();
+  for(let i=0;i<34;i++) rt.update(.05,current(),1280,712);
+  assert.equal(train.step,3);
+  const chest = rt.map.props.find(p=>p.id===TRAINING_CHEST);
+  rt.playerX=chest.x;
+  rt.playerY=chest.y;
+  assert.ok(rt.interactNearestProp(current(),chest.id));
+  assert.ok(!rt.interactNearestProp(current(),chest.id));
+  assert.ok(rt.pickupLoot(TRAINING_LOOT));
+  assert.equal(current().trainingReward,true);
+  assert.equal(current().trainingStep,4);
+  assert.equal(current().inventory[0].slot,'gloves');
+  const reloaded = new DungeonCombatRuntime(generateTownMap('normal'),current(),callbacks);
+  reloaded.training.go(3);
+  assert.equal(reloaded.training.step,5);
+  assert.equal(reloaded.map.props.some(p=>p.id===TRAINING_CHEST),false);
+  reloaded.training.go(GUIDE_DONE);
+  assert.equal(current().trainingStep,GUIDE_DONE);
+});
+
+test('ground filter agrees with E, Z reveals a hidden item, duplicate does not claim the bag is full', () => {
+  const {rt,c,current}=setup();
+  const equip={...generateEquipment({iLvl:1,classId:c.classId,magicFind:0,forceRarity:'common'}),maxSockets:0,sockets:[]};
+  const drop={id:'sample',x:rt.playerX,y:rt.playerY,kind:'equip',dropAnim:0,equip};
+  const previous=preferences.filter;
+  try {
+    preferences.filter=2;
+    rt.groundLoots.push(drop);
+    rt.pickupNearest();
+    assert.equal(current().inventory.length,0);
+    assert.equal(rt.lootAt(drop.x,drop.y),undefined);
+    assert.ok(showDrop({...equip,maxSockets:2}));
+    assert.ok(showDrop({...equip,isMapStone:true}));
+    rt.revealLoot=true;
+    rt.pickupNearest();
+    assert.equal(current().inventory.length,1);
+    rt.groundLoots.push(drop);
+    assert.equal(rt.pickupLoot('sample'),false);
+    assert.match(rt.floatingTexts.at(-1).text,/已在行囊/);
+    rt.resetInput();
+    assert.equal(rt.revealLoot,false);
+    assert.equal(rt.groundLoots.length,1);
+  } finally { preferences.filter=previous; }
+});
+
+test('sorting preserves inventory payload and prioritizes locked items',()=>{
+  const items = [{uid:'a',rarity:'rare'}, {uid:'b',rarity:'legendary'}, {uid:'c',rarity:'common',locked:true}];
+  assert.deepEqual(sortBag(items).map(i=>i.uid),['c','b','a']);
+  assert.deepEqual(items.map(i=>i.uid),['a','b','c']);
+});
+
+test('survey route goes around walls and does not reveal unexplored tiles',()=>{
+  const map={width:3,height:3,tileSize:40,visibility:[[2,2,2],[2,2,2],[0,0,0]],
+    tiles:[['floor','floor','floor'],['floor','wall','floor'],['floor','floor','floor']]};
+  const start={x:20,y:60}, end={x:100,y:60};
+  const route=chartRoute(map,start,end);
+  assert.equal(route.length,4);
+  assert.deepEqual(route.at(-1),end);
+  map.visibility[0][1]=0;
+  assert.deepEqual(chartRoute(map,start,end),[]);
+});
+
+test('feedback budget, cooldown and class-specific hit cues',()=>{
+  const fx=new Feedback();
+  assert.equal(impactKind('fire',false,false),'fire');
+  assert.equal(impactKind('physical',false,true),'arrow');
+  assert.equal(impactKind('fire',true,true),'crit');
+  for(let i=0;i<100;i++) fx.emit('hit',0,0,72);
+  assert.equal(fx.bursts.length,42);
+  assert.equal(fx.stop(.036),.036);
+  assert.equal(fx.stop(.036),0);
+  fx.tick(.5);
+  assert.equal(fx.bursts.length,0);
+  assert.equal(fx.stop(.036),.036);
+});

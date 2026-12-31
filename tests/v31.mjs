@@ -10,8 +10,14 @@ await page.route('https://**', route => route.abort());
 try {
   await page.addInitScript(() => {
     // Read the real hero sprite's position after Canvas transforms, including DPR.
+    const play = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function(...args) {
+      if(this.buffer?.duration>10) window.samples=(window.samples||0)+1;
+      return play.apply(this,args);
+    };
     const original = CanvasRenderingContext2D.prototype.drawImage;
     CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+      if(args[0].src?.includes('/assets/embers/effects.png')) window.fxFrames=(window.fxFrames||0)+1;
       if (args.length===9 && args[0].src?.includes('/assets/heroes/') && this.canvas.classList.contains('game-canvas')) {
         const x=args[5]+args[7]/2, y=args[6]+args[8]-14;
         const pt = this.getTransform().transformPoint({x,y});
@@ -34,6 +40,68 @@ try {
     await page.waitForFunction(end=>window.hero.frame>=end,f+n);
   }
   const hud = await page.locator('.hero-badge').innerText();
+  const snap = async name => {
+    const img = (await page.screenshot({type:'jpeg',quality:60,scale:'css'})).toString('base64');
+    for(let i=0;i<img.length;i+=4000) console.log('IMG_'+name+' '+img.slice(i,i+4000));
+  };
+  const step = n => page.locator('.mentor[data-step="'+n+'"]').waitFor();
+  await step(0);
+  await snap('camp');
+  await page.keyboard.press('o');
+  await page.locator('.options-panel').waitFor();
+  await page.locator('.loot-rule select').selectOption('2');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Tab');
+  await page.locator('.survey').waitFor();
+  await snap('map');
+  await page.locator('.destinations button').first().click();
+  await page.locator('.objective').waitFor();
+  await page.keyboard.press('Tab');
+  await page.getByText('清除导航').click();
+  await page.keyboard.down('s');
+  await page.waitForFunction(()=>window.hero.y>567);
+  await page.keyboard.up('s');
+  await step(1);
+  const hero = await position('approach');
+  await page.mouse.click(hero.sx+580-hero.x,hero.sy+632-hero.y);
+  await step(2);
+  await page.waitForFunction(()=>window.fxFrames>0 && window.samples>0);
+  await page.keyboard.down('d');
+  await page.keyboard.press('Space');
+  await page.keyboard.up('d');
+  await step(3);
+  await page.keyboard.press('e');
+  await page.locator('.mentor').getByText('拾取手套').waitFor();
+  await page.keyboard.press('e');
+  await step(4);
+  await page.keyboard.press('i');
+  await page.getByText('一键整理').click();
+  await page.locator('.bag-controls input').fill('手套');
+  assert.equal(await page.locator('.bag-grid img').count(),1);
+  await page.locator('.bag-grid img').first().dblclick();
+  await page.keyboard.press('Escape');
+  await step(5);
+  await page.keyboard.press('k');
+  await page.getByRole('button',{name:/升级技能/}).click();
+  await page.keyboard.press('Escape');
+  await step(6);
+  await page.keyboard.press('m');
+  await page.getByRole('button',{name:'第 1 层',exact:true}).click();
+  await page.locator('.objective').waitFor();
+  assert.equal(await page.locator('.mentor').count(),0);
+  await page.keyboard.press('Tab');
+  await page.locator('.survey').waitFor();
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(500);
+  await snap('dungeon');
+  console.log('Journey passed',await page.evaluate(()=>[window.samples,window.fxFrames]));
+  await page.getByText('回城',{exact:true}).first().click();
+  await page.getByText('设置 [O]').click();
+  await page.getByText('重温新手引导').click();
+  await step(0);
+  await page.getByText('跳过',{exact:true}).click();
+  await page.locator('.mentor').waitFor({state:'detached'});
+  await frames(6);
   const start = await position('start');
   await page.evaluate(()=>{
     for (const type of ['keydown','keyup']) document.activeElement.dispatchEvent(
@@ -94,4 +162,8 @@ try {
   const diagonal = await position('diagonal');
   assert.ok(diagonal.x<closed.x && diagonal.y<closed.y);
   assert.deepEqual(errors,[]);
+} catch (e) {
+  console.log('failed scene', (await page.locator('body').innerText()).slice(0,550));
+  console.log(await page.evaluate(()=>[window.hero,window.samples,window.fxFrames]));
+  throw e;
 } finally { console.log('Browser errors',errors.slice(0,15));await browser.close(); }
