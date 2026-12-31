@@ -41,6 +41,7 @@ export const App: React.FC = () => {
   const [modal, setModal] = useState<ActiveModal>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [currentDiff, setCurrentDiff] = useState<DifficultyId>('normal');
+  const [showTownMap, setShowTownMap] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
@@ -90,6 +91,7 @@ export const App: React.FC = () => {
   const loadMapIntoRuntime = (map: DungeonMap, charSnap: CharacterSave) => {
     setCurrentDiff(map.difficulty);
     setHud(null);
+    setShowTownMap(false);
     runtimeRef.current = new DungeonCombatRuntime(map, charSnap, {
       onMutateAccount: mutateAccount,
       onOpenNpcPanel: (panel) => setModal({ type: 'town', tab: panel }),
@@ -597,7 +599,7 @@ export const App: React.FC = () => {
           <div className="dummy-meter">
             <div style={{ color: 'var(--gold-bright)', fontWeight: 700 }}>🎯 试炼木桩实时统计</div>
             <div>实时秒伤 (DPS): <strong style={{ color: '#52f285' }}>{hud.dummyDps.currentDps.toLocaleString()}</strong></div>
-            <div>最高单次暴击: <strong style={{ color: '#ffd859' }}>{hud.dummyDps.maxHit.toLocaleString()}</strong></div>
+            <div>最高单次伤害: <strong style={{ color: '#ffd859' }}>{hud.dummyDps.maxHit.toLocaleString()}</strong></div>
             <div>累计总伤害: {hud.dummyDps.totalDmg.toLocaleString()}</div>
           </div>
         )}
@@ -647,12 +649,17 @@ export const App: React.FC = () => {
 
       {/* TOP-RIGHT FOG-OF-WAR MINIMAP & QUICK ACTION BUTTONS */}
       <div className={runtimeRef.current?.map.isTown ? 'hud-top-right in-town' : 'hud-top-right'}>
-        <div className="minimap-box">
+        <div className={showTownMap ? 'minimap-box expanded' : 'minimap-box'}>
           <canvas ref={minimapRef} width={172} height={124} style={{ display: 'block' }} />
           <div className="minimap-label">{runtimeRef.current?.map.title}</div>
         </div>
 
         <div className="quick-menu-bar">
+          {runtimeRef.current?.map.isTown && (
+            <button className="menu-btn compact-map" aria-expanded={showTownMap} onClick={() => setShowTownMap(v => !v)}>
+              {showTownMap ? '收起地图' : '小地图'}
+            </button>
+          )}
           <button className="menu-btn" onClick={() => setModal({ type: 'inventory' })}>
             背包 [I]
           </button>
@@ -699,7 +706,7 @@ export const App: React.FC = () => {
 
       {/* HOVERED GROUND LOOT COMPARISON POPUP */}
       {hud?.hoveredLoot?.equip && !modal && (
-        <FloatingItem item={hud.hoveredLoot.equip} char={activeChar} difficulty={currentDiff}
+        <FloatingItem key={hud.hoveredLoot.id} item={hud.hoveredLoot.equip} char={activeChar} difficulty={currentDiff}
           x={pointer.current?.x ?? 0} y={pointer.current?.y ?? 0} />
       )}
 
@@ -904,6 +911,14 @@ function FloatingItem({ item, char, difficulty, x, y }: {
   item: EquipmentItem; char: CharacterSave; difficulty: DifficultyId; x: number; y: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onWheel = (event: WheelEvent) => {
+      const el = ref.current;
+      if (el && el.scrollHeight > el.clientHeight) el.scrollTop += event.deltaY;
+    };
+    window.addEventListener('wheel', onWheel, { passive: true });
+    return () => window.removeEventListener('wheel', onWheel);
+  }, []);
   React.useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;

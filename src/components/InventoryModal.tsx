@@ -177,6 +177,7 @@ export const InventoryModal: React.FC<Props> = ({
     if (!pendingSocket) return;
     const emptyIdx = target.sockets.findIndex((s) => s === null);
     if (emptyIdx === -1 || target.maxSockets === 0) return;
+    if (target.corrupted && !window.confirm('腐化装备上的镶嵌物将无法拆下，确认镶嵌？')) return;
 
     soundEngine.playCraft();
     const nextSockets = [...target.sockets];

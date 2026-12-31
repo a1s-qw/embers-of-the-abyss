@@ -185,7 +185,7 @@ export const ALL_SKILLS: SkillDef[] = [
     aoeRadius: 92,
     desc: '召唤先祖巨锤猛砸前方地面，造成超高倍率范围粉碎伤害并震退怪物。',
     runes: [
-      { id: 'vg_ham_r1', name: '雷霆碎击', unlockSkillLvl: 5, desc: '转为闪电伤害，落点迸发3道电弧，暴击率额外提升', elementOverride: 'lightning', dmgMult: 1.25, specialTag: 'sparks' },
+      { id: 'vg_ham_r1', name: '雷霆碎击', unlockSkillLvl: 5, desc: '转为闪电伤害，落点迸发3道电弧，暴击率额外提升15%', elementOverride: 'lightning', dmgMult: 1.25, specialTag: 'sparks' },
       { id: 'vg_ham_r2', name: '余震喷发', unlockSkillLvl: 12, desc: '砸击范围扩大30%，并在原地引发二次余震伤害+40%', radiusMult: 1.3, dmgMult: 1.4 },
       { id: 'vg_ham_r3', name: '不朽重锤', unlockSkillLvl: 20, desc: '每命中一名敌人返还4点怒气，总伤害+55%', dmgMult: 1.55, specialTag: 'refund_rage' }
     ]
@@ -625,7 +625,7 @@ export const ALL_SKILLS: SkillDef[] = [
     cooldown: 0,
     weaponRatio: 1.2,
     projCount: 1,
-    pierce: 3,
+    pierce: 2,
     generatesResource: 12,
     desc: '极速射出高初速穿甲箭矢，连续贯穿最多 3 名敌人并回复 12 点能量。',
     runes: [

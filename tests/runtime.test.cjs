@@ -222,7 +222,7 @@ test('75 campaign floors and 17 endgame arenas have a reachable spawn and one li
   const { c, callbacks } = setup();
   for (const difficulty of ['normal', 'nightmare', 'hell']) {
     for (let i = 1; i <= (difficulty === 'hell' ? 42 : 25); i++) {
-      const map = generateDungeonMap({ difficulty, globalFloor: Math.min(i, 25),
+      const map = generateDungeonMap({ difficulty, globalFloor: Math.min(i, 25), seed: 777 + i,
         mapTier: i > 25 && i < 42 ? i - 25 : undefined, isPinnacle: i === 42 });
       const rt = new DungeonCombatRuntime(map, c, callbacks);
       assert.ok(rt.isWalkable(rt.playerX, rt.playerY));
@@ -232,4 +232,98 @@ test('75 campaign floors and 17 endgame arenas have a reachable spawn and one li
       for (const m of rt.monsters) assert.ok(rt.isWalkable(m.x, m.y, 8));
     }
   }
+});
+
+test('charges, resources, barriers and timed effects match the selected rune', () => {
+  const { rt, c, target } = setup();
+  rt.mp = 0;
+  cast(rt, c, 'vg_cleave', 'vg_cleave_r1');
+  assert.equal(rt.mp, 22);
+  rt.hp = 100;
+  cast(rt, c, 'vg_warcry', 'vg_wc_r1');
+  assert.equal(rt.hp, 100 + Math.round(rt.stats.maxHp * 0.22));
+  rt.mp = 100;
+  cast(rt, c, 'vg_rend', 'vg_rnd_r2');
+  assert.ok(target.bleedTimer > 0);
+  const before = target.hp;
+  rt.stats.rawMap.incDot = 100;
+  rt.updateMonsters(0.05, c);
+  assert.ok(Math.abs(before - target.hp - target.bleedDps * 0.1) < 0.0001);
+  cast(rt, c, 'vg_hammer', 'vg_ham_r2');
+  const afterHit = target.hp;
+  for (let i = 0; i < 9; i++) rt.update(0.05, c, 800, 600);
+  assert.ok(target.hp < afterHit - target.bleedDps * 0.5);
+  const mage = setup('arcanist');
+  mage.rt.mp = 0;
+  cast(mage.rt, mage.c, 'ar_missile', 'ar_ms_r3');
+  assert.equal(mage.rt.mp, 20);
+  mage.rt.mp = 100;
+  cast(mage.rt, mage.c, 'ar_manashield');
+  const mana = mage.rt.mp;
+  mage.rt.shield = 5;
+  mage.rt.stats.fireRes = 0;
+  mage.rt.damagePlayer(105, 'fire', mage.c);
+  assert.equal(mage.rt.mp, mana - 30);
+  assert.equal(mage.rt.hp, mage.rt.stats.maxHp - 70);
+});
+test('boss damage includes elites, ignores dummies and cannot execute a boss', () => {
+  const { rt, c, target } = setup();
+  rt.stats.bossDmg = 2;
+  for (const tier of ['champion', 'rare', 'boss']) {
+    target.tier = tier;
+    const before = target.hp;
+    rt.applyDamageToMonster(target, 100, false, 'physical', c);
+    assert.equal(before - target.hp, 200);
+  }
+  rt.stats.cullThreshold = 0.25;
+  target.hp = 100;
+  rt.applyDamageToMonster(target, 1, false, 'physical', c);
+  assert.equal(target.hp, 98);
+});
+test('crafting respects ilvl, requested slot, locked affixes and three-per-side limits', () => {
+  for (const forceSlot of ['mainHand','offHand','belt','helm','gloves','armor','boots','amulet','ringLeft','ringRight']) {
+    for (const forceRarity of ['set','rare','legendary']) {
+      const item = generateEquipment({ classId:'vanguard', iLvl: 45, magicFind: 0, forceSlot, forceRarity });
+      assert.equal(item.slot, forceSlot);
+      if (item.rarity !== 'rare') continue;
+      const first = item.affixes[0];
+      first.locked = true;
+      const result = applyCurrencyCraft(item, 'chaos');
+      assert.ok(result.ok);
+      const a = result.item.affixes;
+      assert.deepEqual(a[0], first);
+      assert.ok(a.length >= 4 && a.length <= 6);
+      assert.ok(a.every(x => x.tier >= 4 && x.value >= x.min && x.value <= x.max));
+      for (const pre of [true,false]) assert.ok(a.filter(x => x.isPrefix === pre).length <= 3);
+      assert.equal(new Set(a.map(x => x.affixId)).size, a.length);
+    }
+  }
+});
+test('crit reduction applies to bonus only and immunity prevents freeze', () => {
+  const { rt, c, target } = setup();
+  rt.stats.fireRes = rt.stats.spellBlock = 0;
+  rt.stats.rawMap.critReduction = 50;
+  fixed(0, () => rt.damagePlayer(100, 'fire', c, target));
+  assert.equal(rt.hp, rt.stats.maxHp - 125);
+  for (const immune of [true,false]) {
+    rt.stats.freezeImmune = immune;
+    rt.zones.push({ kind:'enemy_freeze_bomb', timer:0.01, maxTimer:1, tickAccum:0,
+      x:rt.playerX, y:rt.playerY, dps:10, radius:50, element:'cold' });
+    rt.updateZones(0.05, c);
+    assert.equal(rt.frozenFor > 0, !immune);
+  }
+});
+test('stat bonuses from removed words and auras cannot survive a refresh', () => {
+  const { rt, c } = setup('ranger');
+  cast(rt, c, 'sr_windwalk');
+  assert.ok(rt.buffs.windwalk > 0);
+  c.hotbar.fill('sr_pierce');
+  rt.refreshStats(c);
+  assert.equal(rt.buffs.windwalk, 0);
+  const armor = equipWord(RUNEWORDS.find(w => w.id === 'rw_enigma'));
+  armor.sockets[0] = null;
+  c.equipment.armor = armor;
+  rt.refreshStats(c);
+  assert.ok(!rt.stats.activeRunewordIds.has('rw_enigma'));
+  assert.ok(rt.stats.allSkillsBonus < 3);
 });

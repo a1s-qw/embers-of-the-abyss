@@ -23,6 +23,7 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
   const [hoveredNode, setHoveredNode] = useState<PassiveNodeDef | null>(PASSIVE_MAP['core_origin'] ?? null);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [dragStart, setDragStart] = useState<{ mx: number; my: number; px: number; py: number } | null>(null);
+  const dragged = React.useRef(false);
 
   const activeSkill: SkillDef | undefined = classSkills.find((s) => s.id === selectedSkillId) ?? classSkills[0];
 
@@ -298,9 +299,13 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
                   background: 'radial-gradient(circle at center, #181422 0%, #09080d 80%)',
                   cursor: dragStart ? 'grabbing' : 'grab'
                 }}
-                onMouseDown={(e) => setDragStart({ mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y })}
+                  onMouseDown={(e) => {
+                    dragged.current = false;
+                    setDragStart({ mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y });
+                  }
                 onMouseMove={(e) => {
                   if (!dragStart) return;
+                    if (Math.hypot(e.clientX - dragStart.mx, e.clientY - dragStart.my) > 4) dragged.current = true;
                     const box = e.currentTarget.getBoundingClientRect();
                     const scale = 1040 / Math.max(1, Math.min(box.width, box.height));
                     setPan({ x: dragStart.px + (e.clientX - dragStart.mx) * scale, y: dragStart.py + (e.clientY - dragStart.my) * scale });
@@ -369,7 +374,7 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
                           onMouseEnter={() => setHoveredNode(n)}
                           onClick={(e) => {
                             e.stopPropagation();
-                            allocatePassive(n);
+                            if (!dragged.current) allocatePassive(n);
                           }}
                         >
                           {isLit && <circle r={radius + 5} fill={`${sectorColor}33`} />}
