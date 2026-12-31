@@ -365,4 +365,39 @@ test('WASD movement works across standard, Shift/CapsLock, non-QWERTY, and Chine
   assert.ok(rt.dashVx < -400, 'Dash follows held A (left) direction');
   rt.releaseKeyEvent({ key: 'a', code: 'KeyA' });
 });
+test('right-click / mouse-gesture / side-button navigation guard and stuck-button self-healing behave deterministically', () => {
+  const {
+    isBlockedBrowserMouseButton,
+    reconcileNavGuardState,
+    resolveActionCode,
+    syncHeldMouseButtons
+  } = mod('engine/combatEngine');
+
+  // LMB (0) allowed; Middle (1), Right (2), Back (3), Forward (4) blocked from browser navigation/autoscroll
+  assert.equal(isBlockedBrowserMouseButton(0), false);
+  for (const btn of [1, 2, 3, 4]) {
+    assert.equal(isBlockedBrowserMouseButton(btn), true);
+  }
+
+  // Bounded 2-entry history buffer absorbs single and double rapid right-drag Back gestures without growing unbounded
+  assert.deepEqual(reconcileNavGuardState(null), [1, 2]);
+  assert.deepEqual(reconcileNavGuardState({}), [1, 2]);
+  assert.deepEqual(reconcileNavGuardState({ embersGuard: 1 }), [2]);
+  assert.deepEqual(reconcileNavGuardState({ embersGuard: 2 }), []);
+
+  // Self-heal stuck LMB/RMB when browser gesture/menu swallows mouseup, while preserving held KeyX
+  const holder = { mouseLeftDown: true, mouseRightDown: true };
+  syncHeldMouseButtons(holder, 0);
+  assert.equal(holder.mouseLeftDown, false);
+  assert.equal(holder.mouseRightDown, false);
+  holder.mouseRightDown = true;
+  syncHeldMouseButtons(holder, 2);
+  assert.equal(holder.mouseRightDown, true);
+
+  // KeyX (RMB keyboard mirror) and Tab action resolution
+  assert.equal(resolveActionCode({ key: 'x', code: 'KeyX' }), 'KeyX');
+  assert.equal(resolveActionCode({ key: 'ｘ', code: '' }), 'KeyX');
+  assert.equal(resolveActionCode({ key: 'Tab', code: 'Tab', keyCode: 9 }), 'Tab');
+});
+
 

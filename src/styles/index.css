@@ -28,6 +28,13 @@
 * {
   box-sizing: border-box;
   user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 html,
@@ -38,6 +45,7 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background-color: var(--bg-abyss);
   color: var(--text-main);
   font-family: var(--font-body);
@@ -47,11 +55,14 @@ img,
 canvas {
   image-rendering: pixelated;
   image-rendering: crisp-edges;
+  -webkit-user-drag: none;
 }
 
-button {
+button,
+a {
   font-family: var(--font-body);
   cursor: pointer;
+  -webkit-user-drag: none;
 }
 
 /* ==================== TITLE & CHARACTER SELECT SCREEN ==================== */
@@ -230,6 +241,8 @@ button {
   width: 100vw;
   height: 100vh;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
   background: #060508;
 }
 
@@ -239,6 +252,7 @@ button {
   height: 100%;
   cursor: crosshair;
   outline: none;
+  touch-action: none;
 }
 
 .ime-tip-badge {

@@ -7,8 +7,11 @@ import {
   DungeonCombatRuntime,
   HudSnapshot,
   NpcPanelKind,
+  isBlockedBrowserMouseButton,
   isImeKeyEvent,
-  resolveActionCode
+  reconcileNavGuardState,
+  resolveActionCode,
+  syncHeldMouseButtons
 } from './engine/combatEngine';
 import { DungeonMap, generateDungeonMap, generateTownMap } from './engine/dungeonGen';
 import {
@@ -49,6 +52,7 @@ export const App: React.FC = () => {
   const [currentDiff, setCurrentDiff] = useState<DifficultyId>('normal');
   const [showTownMap, setShowTownMap] = useState(false);
   const [imeWarning, setImeWarning] = useState(false);
+  const [navGuardWarning, setNavGuardWarning] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
@@ -56,6 +60,7 @@ export const App: React.FC = () => {
   const accountRef = useRef<AccountSaveState>(account);
   const modalRef = useRef<ActiveModal>(modal);
   const imeWarnTimerRef = useRef<number | null>(null);
+  const navWarnTimerRef = useRef<number | null>(null);
   const [saveFailed, setSaveFailed] = useState(false);
   const pointer = useRef<{ x: number; y: number } | null>(null);
 
@@ -77,6 +82,26 @@ export const App: React.FC = () => {
       setImeWarning(false);
       imeWarnTimerRef.current = null;
     }, 5500);
+  };
+
+  const flagNavGuardIntercept = () => {
+    setNavGuardWarning(true);
+    if (navWarnTimerRef.current !== null) window.clearTimeout(navWarnTimerRef.current);
+    navWarnTimerRef.current = window.setTimeout(() => {
+      setNavGuardWarning(false);
+      navWarnTimerRef.current = null;
+    }, 6500);
+  };
+
+  const ensureHistoryGuard = (currentState: unknown) => {
+    try {
+      const steps = reconcileNavGuardState(currentState);
+      for (const embersGuard of steps) {
+        window.history.pushState({ embersGuard }, '', window.location.href);
+      }
+    } catch {
+      // Ignore if sandboxed history API is restricted
+    }
   };
 
   const resetInput = () => {
@@ -211,6 +236,8 @@ export const App: React.FC = () => {
     soundEngine.unlock();
     setModal(null);
     setImeWarning(false);
+    setNavGuardWarning(false);
+    ensureHistoryGuard(window.history.state);
     setScreen('play');
     loadMapIntoRuntime(generateTownMap(charToPlay.highestDifficulty), charToPlay);
   };
@@ -218,6 +245,7 @@ export const App: React.FC = () => {
   // Main 60FPS Game Loop & Input Bindings
   useEffect(() => {
     if (screen !== 'play') return;
+    ensureHistoryGuard(window.history.state);
     requestAnimationFrame(() => focusGameCanvas());
 
     const isEditableTarget = (target: EventTarget | null): boolean => {
@@ -249,9 +277,39 @@ export const App: React.FC = () => {
         focusGameCanvas();
       }
 
+      const actionCode = resolveActionCode(e);
+
+      // Prevent Tab from jumping keyboard focus out of the game to the browser address bar
+      if (actionCode === 'Tab') {
+        e.preventDefault();
+        if (!e.repeat && !modalRef.current && runtimeRef.current?.map.isTown) {
+          setShowTownMap((v) => !v);
+        }
+        return;
+      }
+
+      // Allow holding X as a gesture-free keyboard mirror for Right-Click Skill (Slot 1)
+      if (actionCode === 'KeyX' && !modalRef.current && runtimeRef.current) {
+        e.preventDefault();
+        const rt = runtimeRef.current;
+        const curAcc = accountRef.current;
+        const curChar = curAcc.characters.find((c) => c.id === curAcc.activeCharId) ?? curAcc.characters[0];
+        if (!curChar.dead) {
+          rt.keysDown.add('KeyX');
+          rt.mouseRightDown = true;
+          if (!e.repeat) {
+            const cvs = canvasRef.current;
+            if (cvs) {
+              const { x, y } = rt.screenToWorld(cvs.clientWidth, cvs.clientHeight);
+              rt.castSkillSlot(1, curChar, x, y);
+            }
+          }
+        }
+        return;
+      }
+
       // 2. One-shot action & modal hotkeys skip OS key-repeat
       if (e.repeat) return;
-      const actionCode = resolveActionCode(e);
 
       if (actionCode === 'Escape') {
         setModal((m) => (m ? null : m));
@@ -314,13 +372,87 @@ export const App: React.FC = () => {
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
-      runtimeRef.current?.releaseKeyEvent(e);
+      const rt = runtimeRef.current;
+      if (!rt) return;
+      rt.releaseKeyEvent(e);
+      if (resolveActionCode(e) === 'KeyX') {
+        rt.keysDown.delete('KeyX');
+        rt.mouseRightDown = false;
+      }
     };
 
     const handleCompositionStart = (e: CompositionEvent) => {
       if (modalRef.current || isEditableTarget(e.target)) return;
       flagImeInterference();
       focusGameCanvas();
+    };
+
+    // Block native context menu everywhere in play screen (without stopPropagation so React Inventory right-click still fires)
+    const handleContextMenu = (e: MouseEvent) => {
+      if (!isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    // Block Mouse4/Mouse5 browser Back/Forward, Middle-click autoscroll, and non-editable RMB native actions
+    const handleGlobalMouseDown = (e: MouseEvent) => {
+      if (e.button === 1 || e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        if (e.button === 3 || e.button === 4) flagNavGuardIntercept();
+      } else if (e.button === 2 && !isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    const releaseMouse = (e: MouseEvent) => {
+      if (isBlockedBrowserMouseButton(e.button) && !isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+      const rt = runtimeRef.current;
+      if (!rt) return;
+      if (e.button === 0) rt.mouseLeftDown = false;
+      if (e.button === 2) rt.mouseRightDown = false;
+    };
+
+    const handleAuxClick = (e: MouseEvent) => {
+      if (isBlockedBrowserMouseButton(e.button) && !isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    // Prevent browser "Super Drag" from opening HUD icons or text in a new tab
+    const handleDragStart = (e: DragEvent) => {
+      if (!isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    // Prevent Shift+Wheel (browser Back/Forward) and Ctrl+Wheel (page zoom) on the game canvas
+    const handleWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) {
+        e.preventDefault();
+        return;
+      }
+      if (!modalRef.current && (e.target === canvasRef.current || e.shiftKey)) {
+        e.preventDefault();
+      }
+    };
+
+    // Absorb browser-level Right-Click Mouse Gestures (e.g. Edge/360/QQ Right-Drag-Left = History Back) in-place without leaving the game
+    const handlePopState = (e: PopStateEvent) => {
+      if (runtimeRef.current) {
+        runtimeRef.current.mouseRightDown = false;
+        runtimeRef.current.mouseLeftDown = false;
+      }
+      ensureHistoryGuard(e.state);
+      flagNavGuardIntercept();
+      focusGameCanvas();
+    };
+
+    // Last-resort guard against mouse gestures that try to close tab or jump to an external URL mid-session
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
     };
 
     const handleWindowBlur = () => {
@@ -338,13 +470,14 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     window.addEventListener('keyup', handleKeyUp, { capture: true });
     window.addEventListener('compositionstart', handleCompositionStart, { capture: true });
-    const releaseMouse = (e: MouseEvent) => {
-      const rt = runtimeRef.current;
-      if (!rt) return;
-      if (e.button === 0) rt.mouseLeftDown = false;
-      if (e.button === 2) rt.mouseRightDown = false;
-    };
-    window.addEventListener('mouseup', releaseMouse);
+    window.addEventListener('contextmenu', handleContextMenu, { capture: true });
+    window.addEventListener('mousedown', handleGlobalMouseDown, { capture: true });
+    window.addEventListener('mouseup', releaseMouse, { capture: true });
+    window.addEventListener('auxclick', handleAuxClick, { capture: true });
+    window.addEventListener('dragstart', handleDragStart, { capture: true });
+    window.addEventListener('wheel', handleWheel, { passive: false, capture: true });
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('beforeunload', handleBeforeUnload);
     window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
@@ -406,7 +539,14 @@ export const App: React.FC = () => {
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
       window.removeEventListener('keyup', handleKeyUp, { capture: true });
       window.removeEventListener('compositionstart', handleCompositionStart, { capture: true });
-      window.removeEventListener('mouseup', releaseMouse);
+      window.removeEventListener('contextmenu', handleContextMenu, { capture: true });
+      window.removeEventListener('mousedown', handleGlobalMouseDown, { capture: true });
+      window.removeEventListener('mouseup', releaseMouse, { capture: true });
+      window.removeEventListener('auxclick', handleAuxClick, { capture: true });
+      window.removeEventListener('dragstart', handleDragStart, { capture: true });
+      window.removeEventListener('wheel', handleWheel, { capture: true });
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       resetInput();
@@ -421,11 +561,12 @@ export const App: React.FC = () => {
   };
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
     soundEngine.unlock();
     focusGameCanvas();
     const rt = runtimeRef.current;
     const cvs = canvasRef.current;
-    if (!rt || !cvs || modal || activeChar.dead || e.button === 1) return;
+    if (!rt || !cvs || modal || activeChar.dead || e.button === 1 || e.button === 3 || e.button === 4) return;
     positionMouse(rt, cvs, e.clientX, e.clientY);
     const { x, y } = rt.screenToWorld(cvs.clientWidth, cvs.clientHeight);
     if (e.button === 0 && !e.shiftKey && rt.clickTarget(activeChar, x, y)) return;
@@ -615,7 +756,7 @@ export const App: React.FC = () => {
               </button>
 
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.55, marginTop: 'auto' }}>
-                操作指南：<code>WASD</code> 走位 ｜ <code>鼠标左/右键</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
+                操作指南：<code>WASD</code> 走位 ｜ <code>左键</code>、<code>右键 / X</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
               </div>
             </section>
           </div>
@@ -630,16 +771,58 @@ export const App: React.FC = () => {
   const xpPct = hud ? Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpNeed)) * 100)) : 0;
 
   return (
-    <div className="game-root" onContextMenu={(e) => e.preventDefault()}>
+    <div
+      className="game-root"
+      onContextMenu={(e) => e.preventDefault()}
+      onClick={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target && target.closest('button') && !modalRef.current) {
+          requestAnimationFrame(() => focusGameCanvas());
+        }
+      }}
+    >
       <canvas
         ref={canvasRef}
         className="game-canvas"
         tabIndex={0}
+        onPointerDown={(e) => {
+          if (e.button === 0 || e.button === 2) {
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              // Ignore if synthetic/unsupported pointerId
+            }
+          }
+        }}
+        onPointerUp={(e) => {
+          try {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          } catch {
+            // Ignore
+          }
+        }}
+        onPointerCancel={(e) => {
+          const rt = runtimeRef.current;
+          if (rt) {
+            rt.mouseLeftDown = false;
+            if (!rt.keysDown.has('KeyX')) rt.mouseRightDown = false;
+          }
+          try {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          } catch {
+            // Ignore
+          }
+        }}
         onMouseDown={handleCanvasMouseDown}
         onMouseMove={(e) => {
           const rt = runtimeRef.current;
           const cvs = canvasRef.current;
           if (!rt || !cvs) return;
+          syncHeldMouseButtons(rt, rt.keysDown.has('KeyX') ? e.buttons | 2 : e.buttons);
           positionMouse(rt, cvs, e.clientX, e.clientY);
         }}
       />
@@ -650,6 +833,11 @@ export const App: React.FC = () => {
         {imeWarning && (
           <div className="ime-tip-badge" role="status">
             ⌨️ 检测到中文输入法拦截字母键：请按 <strong>Shift</strong> 切换英文，WASD 移动更流畅
+          </div>
+        )}
+        {navGuardWarning && (
+          <div className="ime-tip-badge" role="status">
+            🛡️ 已拦截浏览器右键手势/侧键跳页！右键技能也可按 <strong>X</strong> 键释放（或关闭浏览器「鼠标手势」）
           </div>
         )}
         <div className="hero-badge">
@@ -852,20 +1040,21 @@ export const App: React.FC = () => {
         {/* Center Stone-Carved Skill & Flask Console */}
         <div className="center-console">
           <div className="console-row">
-            {['左键', '右键', '1', '2', '3', '4'].map((keyLbl, idx) => {
+            {['左键', '右键/X', '1', '2', '3', '4'].map((keyLbl, idx) => {
               const sk = ALL_SKILLS.find((s) => s.id === activeChar.hotbar[idx]);
               const cd = hud?.skillCds[idx] ?? 0;
               const granted = sk?.id === 'ar_blink' && hasEnigma(activeChar);
               const locked = sk && !granted && (activeChar.level < sk.unlockCharLvl || sk.classId !== activeChar.classId);
+              const extraHint = idx === 1 ? ' [鼠标右键 或 X键释放]' : '';
               return (
                 <div
                   key={keyLbl}
                   className="skill-slot"
-                  title={sk ? `${sk.name} (点击打开技能书更换)` : '点击装配技能'}
+                  title={sk ? `${sk.name}${extraHint} (点击打开技能书更换)` : '点击装配技能'}
                   onClick={() => setModal({ type: 'skills', tab: 'skills' })}
                 >
                   <span className="slot-keybind">{keyLbl}</span>
-                  {sk && <img src={sk.icon} alt={sk.name} style={{ opacity: locked ? 0.35 : 1 }} />}
+                  {sk && <img src={sk.icon} alt={sk.name} draggable={false} style={{ opacity: locked ? 0.35 : 1 }} />}
                   {locked && sk && (
                     <div className="slot-cd-mask" style={{ fontSize: '0.66rem', color: '#ff8a8a' }}>
                       {sk.classId !== activeChar.classId ? '需谜团' : 'Lv.' + sk.unlockCharLvl}

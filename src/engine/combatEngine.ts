@@ -304,6 +304,7 @@ export function resolveActionCode(e: KeyLikeEvent): string {
   const kc = e.keyCode ?? e.which ?? 0;
   if (rawKey === 'Escape' || rawKey === 'Esc' || e.code === 'Escape' || kc === 27) return 'Escape';
   if (rawKey === ' ' || rawKey === 'Spacebar' || e.code === 'Space' || kc === 32) return 'Space';
+  if (rawKey === 'Tab' || e.code === 'Tab' || kc === 9) return 'Tab';
 
   const fullwidthMap: Record<string, string> = {
     'ｉ': 'KeyI', 'Ｉ': 'KeyI', 'ｂ': 'KeyB', 'Ｂ': 'KeyB',
@@ -311,7 +312,7 @@ export function resolveActionCode(e: KeyLikeEvent): string {
     'ｆ': 'KeyF', 'Ｆ': 'KeyF', 'ｍ': 'KeyM', 'Ｍ': 'KeyM',
     'ｑ': 'KeyQ', 'Ｑ': 'KeyQ', 'ｒ': 'KeyR', 'Ｒ': 'KeyR',
     'ｅ': 'KeyE', 'Ｅ': 'KeyE', 'ｐ': 'KeyP', 'Ｐ': 'KeyP',
-    'ｃ': 'KeyC', 'Ｃ': 'KeyC',
+    'ｃ': 'KeyC', 'Ｃ': 'KeyC', 'ｘ': 'KeyX', 'Ｘ': 'KeyX',
     '１': 'Digit1', '２': 'Digit2', '３': 'Digit3', '４': 'Digit4', '５': 'Digit5'
   };
   if (fullwidthMap[rawKey]) return fullwidthMap[rawKey];
@@ -331,6 +332,30 @@ export function resolveActionCode(e: KeyLikeEvent): string {
   if (kc >= 65 && kc <= 90) return 'Key' + String.fromCharCode(kc);
   if (kc >= 49 && kc <= 53) return 'Digit' + String.fromCharCode(kc);
   return '';
+}
+
+export function isBlockedBrowserMouseButton(button: number): boolean {
+  // 1: middle autoscroll, 2: right contextmenu/gesture, 3: browser Back side button, 4: browser Forward side button
+  return button === 1 || button === 2 || button === 3 || button === 4;
+}
+
+export function reconcileNavGuardState(state: unknown): number[] {
+  const guardVal =
+    state && typeof state === 'object' && 'embersGuard' in state
+      ? (state as { embersGuard?: unknown }).embersGuard
+      : undefined;
+  if (guardVal === 2) return [];
+  if (guardVal === 1) return [2];
+  return [1, 2];
+}
+
+export function syncHeldMouseButtons(
+  target: { mouseLeftDown: boolean; mouseRightDown: boolean },
+  buttonsMask: number | undefined
+): void {
+  if (typeof buttonsMask !== 'number') return;
+  if ((buttonsMask & 1) === 0) target.mouseLeftDown = false;
+  if ((buttonsMask & 2) === 0) target.mouseRightDown = false;
 }
 
 const ELEMENT_COLORS: Record<ElementType, string> = {
