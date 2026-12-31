@@ -299,16 +299,16 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
                   background: 'radial-gradient(circle at center, #181422 0%, #09080d 80%)',
                   cursor: dragStart ? 'grabbing' : 'grab'
                 }}
-                  onMouseDown={(e) => {
-                    dragged.current = false;
-                    setDragStart({ mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y });
-                  }
+                onMouseDown={(e) => {
+                  dragged.current = false;
+                  setDragStart({ mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y });
+                }}
                 onMouseMove={(e) => {
                   if (!dragStart) return;
-                    if (Math.hypot(e.clientX - dragStart.mx, e.clientY - dragStart.my) > 4) dragged.current = true;
-                    const box = e.currentTarget.getBoundingClientRect();
-                    const scale = 1040 / Math.max(1, Math.min(box.width, box.height));
-                    setPan({ x: dragStart.px + (e.clientX - dragStart.mx) * scale, y: dragStart.py + (e.clientY - dragStart.my) * scale });
+                  if (Math.hypot(e.clientX - dragStart.mx, e.clientY - dragStart.my) > 4) dragged.current = true;
+                  const box = e.currentTarget.getBoundingClientRect();
+                  const scale = 1040 / Math.max(1, Math.min(box.width, box.height));
+                  setPan({ x: dragStart.px + (e.clientX - dragStart.mx) * scale, y: dragStart.py + (e.clientY - dragStart.my) * scale });
                 }}
                 onMouseUp={() => setDragStart(null)}
                 onMouseLeave={() => setDragStart(null)}

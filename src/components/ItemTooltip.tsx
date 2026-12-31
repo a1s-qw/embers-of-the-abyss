@@ -163,13 +163,13 @@ export const ItemTooltip: React.FC<Props> = ({ item, char, difficulty, isEquippe
         <div style={{ borderTop: '1px solid #302a36', paddingTop: 6, marginTop: 7, fontSize: '0.77rem' }}>
           <div style={{ color: 'var(--text-muted)', marginBottom: 2 }}>与当前穿戴部位对比：</div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>综合秒伤 (DPS):</span>
+            <span>基准秒伤 (DPS):</span>
             <span className={delta.dpsDiff >= 0 ? 'stat-pos' : 'stat-neg'}>
               {delta.dpsDiff >= 0 ? `+${delta.dpsDiff}` : delta.dpsDiff}
             </span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>有效生命 (EHP):</span>
+            <span>物理有效生命 (EHP):</span>
             <span className={delta.ehpDiff >= 0 ? 'stat-pos' : 'stat-neg'}>
               {delta.ehpDiff >= 0 ? `+${delta.ehpDiff}` : delta.ehpDiff}
             </span>
