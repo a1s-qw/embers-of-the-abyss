@@ -1,7 +1,7 @@
-import { ASCENDANCIES, CLASS_META, PASSIVE_MAP } from '../data/skillsData';
-import { ITEM_SETS } from '../data/affixesAndLoot';
+import { ASCENDANCIES, CLASS_META, PASSIVE_MAP, SKILL_MAP } from '../data/skillsData';
+import { evaluateRuneword, ITEM_SETS } from '../data/affixesAndLoot';
 import { getDifficultyPenalty } from '../data/monstersAndProgression';
-import { CharacterSave, ComputedStats, DifficultyId, EquipSlot, EquipmentItem, StatKey } from '../types/game';
+import { ElementType, CharacterSave, ComputedStats, DifficultyId, EquipSlot, EquipmentItem, StatKey } from '../types/game';
 
 const ALL_STAT_KEYS: StatKey[] = [
   'flatPhys', 'flatFire', 'flatCold', 'flatLightning', 'flatPoison', 'flatChaos',
@@ -19,10 +19,43 @@ const ALL_STAT_KEYS: StatKey[] = [
   'corpseExplode', 'cocNova', 'cwdtNova', 'critReduction', 'stunImmune', 'freezeImmune'
 ];
 
+export function equipSlotFor(char: CharacterSave, item: EquipmentItem): EquipSlot {
+  if (item.slot === 'ringLeft' || item.slot === 'ringRight') {
+    if (!char.equipment[item.slot]) return item.slot;
+    if (!char.equipment.ringLeft) return 'ringLeft';
+    if (!char.equipment.ringRight) return 'ringRight';
+  }
+  return item.slot;
+}
+
+export function hasEnigma(char: CharacterSave): boolean {
+  const armor = char.equipment.armor;
+  return !!armor && evaluateRuneword(armor).runewordId === 'rw_enigma';
+}
+
+// Scale each flat addition with its own element. The skill determines the impact type.
+export function scaledHit(raw: Record<StatKey, number>, weapon: number, element: ElementType,
+  area: boolean, melee: boolean, projectile: boolean): number {
+  const generic = 100 + raw.incAllDmg + (area ? raw.incArea : 0) +
+    (melee ? raw.incMelee : 0) + (projectile ? raw.incProj : 0);
+  const factors = {
+    physical: generic + raw.incPhys,
+    fire: generic + raw.incFire + raw.incElemental,
+    cold: generic + raw.incCold + raw.incElemental,
+    lightning: generic + raw.incLightning + raw.incElemental,
+    poison: generic + raw.incPoison,
+    chaos: generic + raw.incChaos
+  };
+  return (weapon * factors[element] + raw.flatPhys * factors.physical +
+    raw.flatFire * factors.fire + raw.flatCold * factors.cold +
+    raw.flatLightning * factors.lightning + raw.flatPoison * factors.poison +
+    raw.flatChaos * factors.chaos) / 100;
+}
+
 export function computeCharacterStats(
   char: CharacterSave,
   difficulty: DifficultyId,
-  activeBuffs?: { frenzy?: boolean; fortune?: boolean; warcry?: boolean; manashield?: boolean; windwalk?: boolean; ult?: boolean },
+  activeBuffs?: { bloodrage?: boolean; frenzy?: boolean; fortune?: boolean; warcry?: boolean; manashield?: boolean; windwalk?: boolean; ult?: boolean },
   equipmentOverride?: Partial<Record<EquipSlot, EquipmentItem>>
 ): ComputedStats {
   const raw = Object.fromEntries(ALL_STAT_KEYS.map((k) => [k, 0])) as Record<StatKey, number>;
@@ -41,7 +74,7 @@ export function computeCharacterStats(
 
   // 2. Constellation Passive Tree + Keystones
   const activeKeystones = new Set<string>();
-  for (const nodeId of char.allocatedPassives) {
+  for (const nodeId of new Set(char.allocatedPassives)) {
     const node = PASSIVE_MAP[nodeId];
     if (!node) continue;
     if (node.keystoneId) activeKeystones.add(node.keystoneId);
@@ -70,8 +103,9 @@ export function computeCharacterStats(
   const activeUniqueIds = new Set<string>();
   const activeRunewordIds = new Set<string>();
 
-  for (const item of Object.values(equip)) {
-    if (!item) continue;
+  for (const equipped of Object.values(equip)) {
+    if (!equipped) continue;
+    const item = evaluateRuneword(equipped);
     const temperMult = 1 + item.temperLevel * 0.07;
 
     if (item.slot === 'mainHand' && item.baseWeaponMin && item.baseWeaponMax) {
@@ -120,6 +154,11 @@ export function computeCharacterStats(
   }
 
   // 6. Active temporary combat / shrine buffs
+  if (activeBuffs?.bloodrage) {
+    raw.atkSpeed += 35;
+    raw.moveSpeed += 25;
+    raw.lifeSteal += 5;
+  }
   if (activeBuffs?.frenzy) {
     raw.atkSpeed += 35;
     raw.castSpeed += 35;
@@ -144,8 +183,9 @@ export function computeCharacterStats(
     raw.evasion += 380;
   }
   if (activeBuffs?.ult) {
-    raw.incAllDmg += 48;
-    raw.cdr += 35;
+    raw.incAllDmg += char.classId === 'arcanist' ? 50 : 45;
+    raw.cdr += char.classId === 'arcanist' ? 40 : 35;
+    if (char.classId === 'vanguard') raw.freezeImmune = raw.stunImmune = 1;
     raw.atkSpeed += 25;
     raw.castSpeed += 25;
     if (char.classId === 'ranger') raw.projCount += 2;
@@ -156,12 +196,11 @@ export function computeCharacterStats(
   const dex = raw.dex + raw.allStats;
   const int = raw.int + raw.allStats;
 
-  // Attributes contribute meaningful secondary benefits:
-  // Str -> +2 HP & +0.4% Melee/Phys dmg per point
-  // Dex -> +2 Evasion & +0.12% Atk/Cast speed & +0.05% Crit per point
-  // Int -> +2 MP & +0.4% Elemental/Spell dmg per point
-  const maxHp = Math.max(50, Math.round((raw.maxHp + str * 2.2) * (1 + raw.incHp / 100)));
-  const maxMp = char.classId === 'vanguard' ? 100 : Math.max(40, Math.round((raw.maxMp + int * 2.0) * (1 + raw.incMp / 100)));
+  const bloodMagic = activeKeystones.has('blood_magic');
+  const maxHp = Math.max(50, Math.round((raw.maxHp + str * 2.2) *
+    (1 + raw.incHp / 100) * (bloodMagic ? 1.35 : 1)));
+  const maxMp = bloodMagic ? 0 : Math.max(40, Math.round(
+    (raw.maxMp + (char.classId === 'vanguard' ? 0 : int * 2)) * (1 + raw.incMp / 100)));
 
   const armor = Math.max(0, Math.round((raw.armor + str * 1.2) * (1 + raw.incArmor / 100)));
   // Juggernaut ascendancy passive: +1.5% all dmg per 100 armor!
@@ -196,32 +235,16 @@ export function computeCharacterStats(
   const lightRes = Math.min(maxResCap, raw.lightRes + raw.allRes + diffPen);
   const chaosRes = Math.min(maxResCap, raw.chaosRes + Math.floor(raw.allRes * 0.5) + diffPen);
 
-  // Sheet DPS calculation across multi-bucket multipliers
-  const flatTotal =
-    (weaponMin + weaponMax) / 2 +
-    raw.flatPhys +
-    raw.flatFire +
-    raw.flatCold +
-    raw.flatLightning +
-    raw.flatPoison +
-    raw.flatChaos;
-
-  const primaryAttr = char.classId === 'vanguard' ? str : char.classId === 'arcanist' ? int : dex;
-  const attrBucket = 1 + primaryAttr * 0.0045;
-  const bestElemInc = Math.max(
-    raw.incPhys + raw.incMelee,
-    raw.incFire + raw.incElemental,
-    raw.incCold + raw.incElemental,
-    raw.incLightning + raw.incElemental,
-    raw.incPoison + raw.incProj,
-    raw.incChaos + raw.incElemental
-  );
-  const dmgTypeBucket = 1 + (bestElemInc + raw.incAllDmg) / 100;
+  // A comparable single-hit baseline, using the class starter and no temporary target modifiers.
+  const melee = char.classId === 'vanguard';
+  const caster = char.classId === 'arcanist';
+  const starter = SKILL_MAP[meta.defaultHotbar[0]];
+  const base = scaledHit(raw, (weaponMin + weaponMax) / 2, starter.element, melee, melee, !melee);
+  const attrBucket = 1 + Math.max(str, dex, int) * 0.0045;
   const critBucket = 1 + critChance * (critMult - 1);
-  const dblBucket = 1 + Math.min(80, raw.doubleDmgChance) / 100;
-  const speedFactor = attackRate * Math.max(atkSpeedMult, castSpeedMult);
-
-  const sheetDps = Math.round(flatTotal * attrBucket * dmgTypeBucket * critBucket * dblBucket * speedFactor);
+  const dblBucket = 1 + Math.min(85, raw.doubleDmgChance) / 100;
+  const speedFactor = attackRate * (caster ? castSpeedMult : atkSpeedMult);
+  const sheetDps = Math.round(base * attrBucket * critBucket * dblBucket * speedFactor);
 
   return {
     level: lvl,
@@ -252,7 +275,7 @@ export function computeCharacterStats(
     chaosRes,
     maxResCap,
     lifeOnHit: raw.lifeOnHit,
-    lifeSteal: raw.lifeSteal / 100,
+    lifeSteal: raw.lifeSteal / 100 * (bloodMagic ? 2 : 1),
     manaSteal: raw.manaSteal / 100,
     hpRegen: raw.hpRegen,
     mpRegen: raw.mpRegen,
@@ -293,11 +316,10 @@ export function compareEquipDelta(
   candidate: EquipmentItem,
   targetSlot?: EquipSlot
 ): { dpsDiff: number; ehpDiff: number } {
-  const slot = targetSlot ?? candidate.slot;
+  const slot = targetSlot ?? equipSlotFor(char, candidate);
   const baseStats = computeCharacterStats(char, difficulty);
   const nextEquip = { ...char.equipment, [slot]: candidate };
   const nextStats = computeCharacterStats(char, difficulty, undefined, nextEquip);
-
   const baseEhp = Math.round(baseStats.maxHp / Math.max(0.15, 1 - baseStats.armorDR));
   const nextEhp = Math.round(nextStats.maxHp / Math.max(0.15, 1 - nextStats.armorDR));
   return {

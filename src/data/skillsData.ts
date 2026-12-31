@@ -103,7 +103,7 @@ export const ASCENDANCIES: AscendancyDef[] = [
     unlockLvl: 35,
     desc: '混沌与持续伤害 +50%，全技能等级 +1，冷却缩减 +18%，击杀尸爆几率 +22%，混沌抗性 +40%。',
     bonuses: { incChaos: 50, incDot: 50, allSkills: 1, cdr: 18, corpseExplode: 22, chaosRes: 40 },
-    specialNote: '深渊绽放：被你击杀的诅咒敌人会引发虚空连锁紫炎爆炸'
+    specialNote: '深渊绽放：被你击杀的感电或中毒的敌人会引发虚空连锁紫炎爆炸'
   },
   {
     id: 'deadeye',
@@ -185,7 +185,7 @@ export const ALL_SKILLS: SkillDef[] = [
     aoeRadius: 92,
     desc: '召唤先祖巨锤猛砸前方地面，造成超高倍率范围粉碎伤害并震退怪物。',
     runes: [
-      { id: 'vg_ham_r1', name: '雷霆碎击', unlockSkillLvl: 5, desc: '转为闪电伤害，落点迸发3道电弧，暴击率额外提升', elementOverride: 'lightning', dmgMult: 1.25, specialTag: 'sparks' },
+      { id: 'vg_ham_r1', name: '雷霆碎击', unlockSkillLvl: 5, desc: '转为闪电伤害，落点迸发3道电弧，暴击率额外提升15%', elementOverride: 'lightning', dmgMult: 1.25, specialTag: 'sparks' },
       { id: 'vg_ham_r2', name: '余震喷发', unlockSkillLvl: 12, desc: '砸击范围扩大30%，并在原地引发二次余震伤害+40%', radiusMult: 1.3, dmgMult: 1.4 },
       { id: 'vg_ham_r3', name: '不朽重锤', unlockSkillLvl: 20, desc: '每命中一名敌人返还4点怒气，总伤害+55%', dmgMult: 1.55, specialTag: 'refund_rage' }
     ]
@@ -343,11 +343,11 @@ export const ALL_SKILLS: SkillDef[] = [
     aoeRadius: 110,
     duration: 10,
     generatesResource: 50,
-    desc: '燃烧鲜血进入10秒极限狂暴：立即补满50怒气，攻速+35%、移速+25%、生命偷取大幅提升。',
+    desc: '消耗10%最大生命进入10秒极限狂暴：立即补满50怒气，攻速+35%、移速+25%、生命偷取大幅提升。',
     runes: [
       { id: 'vg_br_r1', name: '不死血盾', unlockSkillLvl: 5, desc: '不再损失生命，反而获得最大生命25%的鲜血护盾', specialTag: 'grant_shield' },
       { id: 'vg_br_r2', name: '双持幻影', unlockSkillLvl: 12, desc: '冷却缩短25%，开启瞬间对周围释放剑刃震波', cdMult: 0.75, dmgMult: 1.8 },
-      { id: 'vg_br_r3', name: '屠戮盛宴', unlockSkillLvl: 20, desc: '狂暴爆发伤害+80%，冷却再减20%', cdMult: 0.6, dmgMult: 2.2 }
+      { id: 'vg_br_r3', name: '屠戮盛宴', unlockSkillLvl: 20, desc: '狂暴爆发伤害+80%，冷却再减20%', cdMult: 0.8, dmgMult: 1.8 }
     ]
   },
   {
@@ -389,7 +389,7 @@ export const ALL_SKILLS: SkillDef[] = [
     generatesResource: 10,
     desc: '发射 2 枚高速奥术魔弹穿透首个目标，每次施法回复 10 点魔力。',
     runes: [
-      { id: 'ar_ms_r1', name: '五连奥弹', unlockSkillLvl: 5, desc: '额外发射 +2 枚飞弹，火力密度翻倍', projBonus: 2, dmgMult: 1.1 },
+      { id: 'ar_ms_r1', name: '四连奥弹', unlockSkillLvl: 5, desc: '额外发射 +2 枚飞弹，火力密度翻倍', projBonus: 2, dmgMult: 1.1 },
       { id: 'ar_ms_r2', name: '冰晶飞梭', unlockSkillLvl: 12, desc: '转为寒冰飞梭，穿透能力提升并减速冻结目标，伤害+30%', elementOverride: 'cold', dmgMult: 1.3 },
       { id: 'ar_ms_r3', name: '超载裂变', unlockSkillLvl: 20, desc: '额外+3枚飞弹且魔力回复翻倍，伤害+35%', projBonus: 3, dmgMult: 1.35, specialTag: 'extra_rage' }
     ]
@@ -430,7 +430,7 @@ export const ALL_SKILLS: SkillDef[] = [
     aoeRadius: 210,
     desc: '释放狂暴高压电弧，在附近最多 5 名敌人之间瞬间跳跃弹射！清剿密集怪群神器。',
     runes: [
-      { id: 'ar_cl_r1', name: '超导十连跳', unlockSkillLvl: 5, desc: '电弧弹射范围扩大30%，弹射次数大幅增加', radiusMult: 1.3, projBonus: 3, dmgMult: 1.15 },
+      { id: 'ar_cl_r1', name: '超导十连跳', unlockSkillLvl: 5, desc: '电弧弹射范围扩大30%，弹射次数大幅增加', radiusMult: 1.3, projBonus: 5, dmgMult: 1.15 },
       { id: 'ar_cl_r2', name: '高压麻痹', unlockSkillLvl: 12, desc: '电弧伤害+40%，高概率感电麻痹怪物', dmgMult: 1.4 },
       { id: 'ar_cl_r3', name: '雷神狂怒', unlockSkillLvl: 20, desc: '魔力消耗降低30%，弹射次数+4且伤害+50%', costMult: 0.7, projBonus: 4, dmgMult: 1.5 }
     ]
@@ -544,7 +544,7 @@ export const ALL_SKILLS: SkillDef[] = [
     weaponRatio: 1.3,
     aoeRadius: 125,
     duration: 9,
-    desc: '展开奥术棱镜力场：获得相当于最大生命 35% 的能量护盾，并在 9 秒内施法速度与全抗大幅提升。',
+    desc: '展开奥术棱镜力场：获得相当于最大生命 35% 的能量护盾，并在 9 秒内施法速度与全抗提升25%，以魔力抵扣30%剩余伤害。',
     runes: [
       { id: 'ar_msd_r1', name: '雷电荆棘盾', unlockSkillLvl: 5, desc: '展开瞬间电击周围敌人，冷却缩短25%', cdMult: 0.75, dmgMult: 1.5, specialTag: 'grant_shield' },
       { id: 'ar_msd_r2', name: '涌泉冥想', unlockSkillLvl: 12, desc: '开启瞬间恢复 40% 魔力与 15% 生命', specialTag: 'heal_on_cast' },
@@ -625,7 +625,7 @@ export const ALL_SKILLS: SkillDef[] = [
     cooldown: 0,
     weaponRatio: 1.2,
     projCount: 1,
-    pierce: 3,
+    pierce: 2,
     generatesResource: 12,
     desc: '极速射出高初速穿甲箭矢，连续贯穿最多 3 名敌人并回复 12 点能量。',
     runes: [
@@ -781,10 +781,11 @@ export const ALL_SKILLS: SkillDef[] = [
     behavior: 'chain_arc',
     baseCost: 18,
     cooldown: 0.55,
+    duration: 9,
     weaponRatio: 1.6,
     hitCount: 5,
     aoeRadius: 220,
-    desc: '射出灌注炼金雷毒的导引魔矢，命中后化作闪电毒链在 5 名敌人间高速弹射。',
+    desc: '开启9秒灌注，箭矢附带对应元素并额外弹射。开启时射出灌注炼金雷毒的导引魔矢，命中后化作闪电毒链在 5 名敌人间高速弹射。',
     runes: [
       { id: 'sr_im_r1', name: '剧毒蔓延链', unlockSkillLvl: 5, desc: '转为毒素连锁弹射，弹射数+3', elementOverride: 'poison', projBonus: 3, dmgMult: 1.2 },
       { id: 'sr_im_r2', name: '寒冰弹射矢', unlockSkillLvl: 12, desc: '转为冰霜连锁箭冻结整群怪物，伤害+35%', elementOverride: 'cold', dmgMult: 1.35 },
@@ -930,8 +931,8 @@ function buildConstellationTree(): PassiveNodeDef[] {
           keystone: {
             id: 'blood_magic',
             name: '【基石】祭血术',
-            desc: '技能消耗降低 40%，最大生命独立提升 +35%，生命偷取 +5%，击中回血 +18',
-            grants: { costRed: 40, incHp: 35, lifeSteal: 5, lifeOnHit: 18 }
+          desc: '魔力归零，技能改耗生命且不能致死。技能消耗降低40%，最大生命独立+35%，生命偷取+5%后翻倍，击中回血+18',
+          grants: { costRed: 40, lifeSteal: 5, lifeOnHit: 18 }
           }
         },
         {
@@ -1034,7 +1035,7 @@ function buildConstellationTree(): PassiveNodeDef[] {
           keystone: {
             id: 'elemental_equilibrium',
             name: '【基石】元素之相',
-            desc: '三系元素交响：全元素伤害 +42%，元素穿透 +18%，暴击时25%概率触发冰雷新星',
+            desc: '火、冰、电命中使其余两系抗性降低35%，持续4秒。全元素伤害 +42%，元素穿透 +18%，暴击时25%概率触发冰雷新星',
             grants: { incElemental: 42, elePen: 18, cocNova: 25 }
           }
         },
@@ -1138,7 +1139,7 @@ function buildConstellationTree(): PassiveNodeDef[] {
           keystone: {
             id: 'point_blank',
             name: '【基石】零点散弹大师',
-            desc: '额外投射物 +2，投射物伤害 +38%，连锁弹射 +1',
+            desc: '投射物近距最多增伤50%，远距最多减伤50%。额外投射物 +2，投射物伤害 +38%，连锁弹射 +1',
             grants: { projCount: 2, incProj: 38, chainCount: 1 }
           }
         },

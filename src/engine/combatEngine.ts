@@ -21,7 +21,7 @@ import {
 import { assetCache } from './assetsLoader';
 import { soundEngine } from './audio';
 import { DungeonMap, DungeonProp, TILE_SIZE, updateFOV } from './dungeonGen';
-import { computeCharacterStats } from './statsCalc';
+import { computeCharacterStats, scaledHit } from './statsCalc';
 import {
   AccountSaveState,
   ApostleKeyId,
@@ -60,6 +60,17 @@ export interface MonsterEntity {
   poisonDps: number;
   poisonTimer: number;
   shockTimer: number;
+  deathHandled?: boolean;
+  lastElement?: ElementType;
+  exposureUntil?: number;
+  laserReady?: number;
+  weakenedUntil?: number;
+  slowUntil?: number;
+  burnDps?: number;
+  burnTime?: number;
+  armorBreakUntil?: number;
+  lastSlam?: boolean;
+  curseId?: string;
   telegraph?: {
     kind: 'slam' | 'spiral' | 'charge';
     x: number;
@@ -87,6 +98,9 @@ export interface ProjectileEntity {
   life: number;
   color: string;
   hitIds: Set<string>;
+  travelled?: number;
+  rune?: string;
+  source?: MonsterEntity;
 }
 
 export interface GroundZoneEntity {
@@ -102,6 +116,10 @@ export interface GroundZoneEntity {
   maxTimer: number;
   tickAccum: number;
   pullStrength?: number;
+  rune?: string;
+  ratio?: number;
+  isCrit?: boolean;
+  source?: MonsterEntity;
   color: string;
 }
 
@@ -201,6 +219,14 @@ const ELEMENT_COLORS: Record<ElementType, string> = {
   chaos: '#c966ff'
 };
 
+const TOGGLES: Partial<Record<string, 'bloodrage' | 'manashield' | 'windwalk' | 'imbue'>> = {
+  vg_bloodrage: 'bloodrage', ar_manashield: 'manashield', sr_windwalk: 'windwalk', sr_imbue: 'imbue'
+};
+const CAST_HEALS: Record<string, number> = {
+  vg_chg_r3: 0.12, vg_wc_r1: 0.22, vg_rv_r1: 0.15, vg_av_r3: 0.35,
+  ar_msd_r2: 0.15, sr_tb_r3: 0.16, sr_ww_r1: 0.22
+};
+
 export class DungeonCombatRuntime {
   public map: DungeonMap;
   public playerX: number;
@@ -227,6 +253,8 @@ export class DungeonCombatRuntime {
     frenzy: 0,
     fortune: 0,
     warcry: 0,
+    bloodrage: 0,
+    imbue: 0,
     manashield: 0,
     windwalk: 0,
     ult: 0
@@ -260,6 +288,16 @@ export class DungeonCombatRuntime {
   private dummyTotal = 0;
   private totalTime = 0;
   private seq = 1;
+  private frozenFor = 0;
+  private castRune?: string;
+  private casting?: string;
+  private imbuedElement: ElementType = 'lightning';
+  private imbueChains = 1;
+  private reflectShield = false;
+  private aftershocks: { x: number; y: number; radius: number; ratio: number; element: ElementType; due: number }[] = [];
+  private renderedView?: { left: number; top: number; width: number; height: number };
+  private labels: { id: string; left: number; top: number; width: number; height: number; loot: boolean }[] = [];
+  private lootMisses = 0;
   private lightCanvas: HTMLCanvasElement;
   private lightCtx: CanvasRenderingContext2D;
 
@@ -287,8 +325,9 @@ export class DungeonCombatRuntime {
     this.onRequestFloorChange = callbacks.onRequestFloorChange;
 
     this.stats = computeCharacterStats(char, map.difficulty);
+    this.lootMisses = char.pityCounter;
     this.hp = this.stats.maxHp;
-    this.mp = char.classId === 'vanguard' ? 25 : this.stats.maxMp;
+    this.mp = char.classId === 'vanguard' ? Math.min(25, this.stats.maxMp) : this.stats.maxMp;
 
     this.lightCanvas = document.createElement('canvas');
     this.lightCanvas.width = 960;
@@ -304,18 +343,20 @@ export class DungeonCombatRuntime {
   }
 
   public refreshStats(char: CharacterSave) {
+    for (const [skill, buff] of Object.entries(TOGGLES)) {
+      if (buff && !char.hotbar.includes(skill)) this.buffs[buff] = 0;
+    }
     this.stats = computeCharacterStats(char, this.map.difficulty, {
       frenzy: this.buffs.frenzy > 0,
       fortune: this.buffs.fortune > 0,
       warcry: this.buffs.warcry > 0,
+      bloodrage: this.buffs.bloodrage > 0,
       manashield: this.buffs.manashield > 0,
       windwalk: this.buffs.windwalk > 0,
       ult: this.buffs.ult > 0
     });
     this.hp = Math.min(this.hp, this.stats.maxHp);
-    if (char.classId !== 'vanguard') {
-      this.mp = Math.min(this.mp, this.stats.maxMp);
-    }
+    this.mp = Math.min(this.mp, this.stats.maxMp);
   }
 
   private populateMonsters() {
@@ -489,8 +530,8 @@ export class DungeonCombatRuntime {
           id: `mob_${this.seq++}`,
           tpl,
           name: tier === 'rare' ? `★ 头目 · ${tpl.name}` : tier === 'champion' ? `精英 · ${tpl.name}` : tpl.name,
-          x: mx,
-          y: my,
+          x: this.isWalkable(mx, my, 8) ? mx : (room.cx + 0.5) * TILE_SIZE,
+          y: this.isWalkable(mx, my, 8) ? my : (room.cy + 0.5) * TILE_SIZE,
           vx: 0,
           vy: 0,
           hp: finalHp,
@@ -517,17 +558,75 @@ export class DungeonCombatRuntime {
   }
 
   public isWalkable(worldX: number, worldY: number, pad = 10): boolean {
-    const pts = [
-      [worldX - pad, worldY - pad],
-      [worldX + pad, worldY - pad],
-      [worldX - pad, worldY + pad],
-      [worldX + pad, worldY + pad]
-    ];
-    for (const [px, py] of pts) {
-      const tx = Math.floor(px / TILE_SIZE);
-      const ty = Math.floor(py / TILE_SIZE);
-      if (tx < 0 || tx >= this.map.width || ty < 0 || ty >= this.map.height) return false;
-      if (this.map.tiles[ty][tx] === 'wall' || this.map.tiles[ty][tx] === 'void') return false;
+    if (!Number.isFinite(worldX) || !Number.isFinite(worldY)) return false;
+    const minX = Math.floor((worldX - pad) / TILE_SIZE);
+    const minY = Math.floor((worldY - pad) / TILE_SIZE);
+    for (let y = minY; y <= Math.floor((worldY + pad) / TILE_SIZE); y++) {
+      for (let x = minX; x <= Math.floor((worldX + pad) / TILE_SIZE); x++) {
+        const tile = this.map.tiles[y]?.[x];
+        if (tile && tile !== 'wall' && tile !== 'void') continue;
+        const dx = Math.max(x * TILE_SIZE - worldX, 0, worldX - (x + 1) * TILE_SIZE);
+        const dy = Math.max(y * TILE_SIZE - worldY, 0, worldY - (y + 1) * TILE_SIZE);
+        if (!pad || dx * dx + dy * dy < pad * pad) return false;
+      }
+    }
+    return true;
+  }
+
+  private clearPath(x: number, y: number, tx: number, ty: number, pad = 1) {
+    const steps = Math.max(1, Math.ceil(Math.hypot(tx - x, ty - y) / 5));
+    for (let i = 1; i <= steps; i++) {
+      if (!this.isWalkable(x + (tx - x) * i / steps, y + (ty - y) * i / steps, pad)) return false;
+    }
+    return true;
+  }
+
+  private movePlayer(dx: number, dy: number) {
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 5));
+    for (let i = 0; i < n; i++) {
+      if (this.isWalkable(this.playerX + dx / n, this.playerY)) this.playerX += dx / n;
+      if (this.isWalkable(this.playerX, this.playerY + dy / n)) this.playerY += dy / n;
+    }
+  }
+
+  public screenToWorld(width: number, height: number) {
+    const view = this.renderedView;
+    const valid = view && view.width === width && view.height === height;
+    return {
+      x: (valid ? view.left : Math.floor(this.cameraX - width / 2)) + this.mouseScreenX,
+      y: (valid ? view.top : Math.floor(this.cameraY - height / 2)) + this.mouseScreenY
+    };
+  }
+
+  private labelAt(x: number, y: number, loot: boolean) {
+    for (let i = this.labels.length - 1; i >= 0; i--) {
+      const b = this.labels[i];
+      if (b.loot === loot && x >= b.left && x <= b.left + b.width &&
+          y >= b.top && y <= b.top + b.height) return b.id;
+    }
+  }
+
+  private lootAt(x: number, y: number) {
+    const id = this.labelAt(x, y, true);
+    return this.groundLoots.find(l => id ? l.id === id :
+      ['equip', 'apostle_key', 'socketable'].includes(l.kind) && Math.hypot(l.x - x, l.y - y) <= 15);
+  }
+
+  public clickTarget(char: CharacterSave, x: number, y: number) {
+    const loot = this.lootAt(x, y);
+    if (loot) {
+      if (Math.hypot(loot.x - this.playerX, loot.y - this.playerY) > 145 ||
+          !this.clearPath(this.playerX, this.playerY, loot.x, loot.y)) {
+        this.addFloatingText(this.playerX, this.playerY - 30, '请靠近战利品', '#ffd27d');
+      } else this.pickupLoot(loot.id);
+      return true;
+    }
+    const id = this.labelAt(x, y, false);
+    const prop = this.map.props.find(p => !p.broken && !p.opened && p.kind !== 'vase' && p.kind !== 'crate' &&
+      (id ? p.id === id : Math.hypot(p.x - x, p.y - y) < 22));
+    if (!prop) return false;
+    if (!this.interactNearestProp(char, prop.id)) {
+      this.addFloatingText(this.playerX, this.playerY - 30, '请靠近交互目标', '#ffd27d');
     }
     return true;
   }
@@ -541,7 +640,7 @@ export class DungeonCombatRuntime {
       soundEngine.playPotion();
       this.addFloatingText(this.playerX, this.playerY - 26, `+${heal}`, '#5cff7d', 1.1);
     } else {
-      if (this.mpFlasks <= 0) return;
+      if (this.mpFlasks <= 0 || this.mp >= this.stats.maxMp) return;
       this.mpFlasks--;
       const gain = Math.round(this.stats.maxMp * 0.48 * this.stats.flaskEff);
       this.mp = Math.min(this.stats.maxMp, this.mp + gain);
@@ -551,7 +650,7 @@ export class DungeonCombatRuntime {
   }
 
   public triggerDash() {
-    if (this.dashCd > 0) return;
+    if (this.frozenFor > 0 || this.dashCd > 0) return;
     this.dashCd = Math.max(1.1, 2.2 * (1 - this.stats.cdr * 0.5));
     this.dashTimer = 0.2;
     this.iframeTimer = 0.28;
@@ -562,11 +661,11 @@ export class DungeonCombatRuntime {
     this.spawnParticles(this.playerX, this.playerY, '#d8e6ff', 12, 110);
   }
 
-  public interactNearestProp(char: CharacterSave): boolean {
-    const prompt = this.findNearestPrompt();
-    if (!prompt) return false;
-    const prop = this.map.props.find((p) => p.id === prompt.propId);
-    if (!prop) return false;
+  public interactNearestProp(char: CharacterSave, propId?: string): boolean {
+    const id = propId ?? this.findNearestPrompt()?.propId;
+    const prop = this.map.props.find(p => p.id === id);
+    if (!prop || prop.opened || prop.broken || Math.hypot(prop.x - this.playerX, prop.y - this.playerY) > 120 ||
+        !this.clearPath(this.playerX, this.playerY, prop.x, prop.y)) return false;
 
     if (prop.kind === 'npc_blacksmith') {
       this.onOpenNpcPanel('blacksmith');
@@ -618,7 +717,7 @@ export class DungeonCombatRuntime {
       prop.curseKills = 0;
       prop.curseTargetKills = 12;
       this.showBanner('诅咒宝箱试炼开启！', '30 秒内击败 12 只涌出的深渊魔物赢取传奇宝箱！', '#ff8c38');
-      this.spawnCursedWave(prop.x, prop.y, 6);
+      this.spawnCursedWave(prop.x, prop.y, 6, prop.id);
       return true;
     }
     if (prop.kind.startsWith('shrine_') && !prop.opened) {
@@ -657,20 +756,24 @@ export class DungeonCombatRuntime {
     return false;
   }
 
-  private spawnCursedWave(cx: number, cy: number, count: number) {
+  private spawnCursedWave(cx: number, cy: number, count: number, curseId?: string) {
     const basePool = MONSTER_TEMPLATES.filter((m) => m.biomes.includes(this.map.biome));
     const pool = basePool.length > 0 ? basePool : MONSTER_TEMPLATES;
     const mLvl = this.map.monsterLevel;
     const baseHp = 52 + mLvl * 26 + Math.pow(mLvl, 2.08) * 1.45;
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2;
-      const sx = cx + Math.cos(ang) * 95;
-      const sy = cy + Math.sin(ang) * 95;
-      if (!this.isWalkable(sx, sy, 8)) continue;
+      let sx = cx + Math.cos(ang) * 95;
+      let sy = cy + Math.sin(ang) * 95;
+      if (!this.clearPath(cx, cy, sx, sy, 8)) {
+        sx = cx + Math.cos(ang) * 35;
+        sy = cy + Math.sin(ang) * 35;
+        if (!this.isWalkable(sx, sy, 8)) continue;
+      }
       const tpl = pool[Math.floor(Math.random() * pool.length)];
       const hp = Math.round(baseHp * tpl.hpMult * 1.25);
       this.monsters.push({
-        id: `mob_wave_${this.seq++}`,
+        id: `mob_wave_${this.seq++}`, curseId,
         tpl,
         name: `诅咒魔裔 · ${tpl.name}`,
         x: sx,
@@ -699,46 +802,60 @@ export class DungeonCombatRuntime {
     }
   }
 
-  public castSkillSlot(slotIdx: number, char: CharacterSave, targetWorldX: number, targetWorldY: number) {
+  public castSkillSlot(slotIdx: number, char: CharacterSave, targetWorldX: number, targetWorldY: number, held = false) {
     const skillId = char.hotbar[slotIdx];
     const skill = SKILL_MAP[skillId];
-    if (!skill) return;
-
-    if (char.level < skill.unlockCharLvl) {
+    if (!skill || char.dead || this.hp <= 0 || this.frozenFor > 0 ||
+        !Number.isFinite(targetWorldX) || !Number.isFinite(targetWorldY)) return;
+    const granted = skill.id === 'ar_blink' && this.stats.activeRunewordIds.has('rw_enigma');
+    if (skill.classId !== char.classId && !granted) return;
+    const toggle = TOGGLES[skillId];
+    if (toggle && held) return;
+    if (toggle && this.buffs[toggle] > 0) {
+      this.buffs[toggle] = 0;
+      this.refreshStats(char);
+      return;
+    }
+    if (!granted && char.level < skill.unlockCharLvl) {
       this.addFloatingText(this.playerX, this.playerY - 30, `需 Lv.${skill.unlockCharLvl} 解锁`, '#ff7373', 0.9);
       return;
     }
 
     if ((this.skillCds[skill.id] ?? 0) > 0) return;
 
-    const baseSkillLvl = Math.max(1, char.skillLevels[skill.id] ?? 1);
+    const baseSkillLvl = skill.classId !== char.classId ? 1 : Math.max(1, char.skillLevels[skill.id] ?? 1);
     const effSkillLvl = baseSkillLvl + this.stats.allSkillsBonus;
     const runeId = char.selectedSkillRunes[skill.id];
     const activeRune = skill.runes.find((r) => r.id === runeId && baseSkillLvl >= r.unlockSkillLvl);
 
     const element: ElementType = activeRune?.elementOverride ?? skill.element;
-    const berserkFree = char.ascendancy === 'berserker' && this.hp < this.stats.maxHp * 0.5;
-    const cost = berserkFree
-      ? 0
-      : Math.max(0, Math.round(skill.baseCost * (activeRune?.costMult ?? 1) * (1 - this.stats.costRed)));
-
-    if (cost > 0 && this.mp < cost) {
-      this.addFloatingText(this.playerX, this.playerY - 28, `${CLASS_META[char.classId].resourceName}不足`, '#ff6b6b', 0.85);
+    const bloodMagic = this.stats.activeKeystones.has('blood_magic');
+    const berserkFree = !bloodMagic && char.ascendancy === 'berserker' && this.hp < this.stats.maxHp * 0.5;
+    const cost = berserkFree ? 0 : Math.max(0, Math.round(skill.baseCost * (activeRune?.costMult ?? 1) * (1 - this.stats.costRed)));
+    const lifeCost = (bloodMagic ? cost : 0) + (skillId === 'vg_bloodrage' && activeRune?.id !== 'vg_br_r1'
+      ? Math.ceil(this.stats.maxHp * 0.1) : 0);
+    if (this.hp <= lifeCost || (!bloodMagic && this.mp < cost)) {
+      this.addFloatingText(this.playerX, this.playerY - 28,
+        this.hp <= lifeCost ? '生命不足' : CLASS_META[char.classId].resourceName + '不足', '#ff6b6b', 0.85);
       return;
     }
-    this.mp -= cost;
+    this.hp -= lifeCost;
+    if (!bloodMagic) this.mp -= cost;
 
     if (skill.generatesResource) {
-      const gen = skill.generatesResource * (activeRune?.specialTag === 'extra_rage' ? 1.65 : 1);
+      const gen = activeRune?.specialTag !== 'extra_rage' ? skill.generatesResource :
+        skillId === 'vg_cleave' ? 22 : skill.generatesResource * 2;
       this.mp = Math.min(this.stats.maxMp, this.mp + gen);
     }
 
     // Cooldown calculation
-    const speedFactor = skill.cooldown === 0 ? 1 / (this.stats.attackRate * Math.max(this.stats.atkSpeedMult, this.stats.castSpeedMult)) : 1;
+    const speed = skill.classId === 'arcanist' ? this.stats.castSpeedMult :
+      this.stats.atkSpeedMult + (char.ascendancy === 'berserker' && this.hp < this.stats.maxHp / 2 ? 0.2 : 0);
+    const speedFactor = 1 / (this.stats.attackRate * speed * (activeRune?.id === 'vg_cleave_r1' ? 1.2 : 1));
     const finalCd =
       skill.cooldown === 0
         ? Math.max(0.14, speedFactor * 0.72)
-        : Math.max(0.15, skill.cooldown * (activeRune?.cdMult ?? 1) * (1 - this.stats.cdr));
+        : Math.max(0.06, skill.cooldown * (activeRune?.cdMult ?? 1) * (1 - this.stats.cdr) / (skill.cooldown <= 0.7 ? speed : 1));
     this.skillCds[skill.id] = finalCd;
 
     const angle = Math.atan2(targetWorldY - this.playerY, targetWorldX - this.playerX);
@@ -750,45 +867,45 @@ export class DungeonCombatRuntime {
     const runeDmgMult = activeRune?.dmgMult ?? 1;
     const radiusMult = this.stats.areaRadiusMult * (activeRune?.radiusMult ?? 1);
 
-    // Special rune hooks on cast
-    if (activeRune?.specialTag === 'heal_on_cast') {
-      const h = Math.round(this.stats.maxHp * 0.16);
-      this.hp = Math.min(this.stats.maxHp, this.hp + h);
-      this.addFloatingText(this.playerX, this.playerY - 28, `+${h}`, '#5cff7d', 1.0);
+    const rune = activeRune?.id;
+    const heal = CAST_HEALS[rune ?? ''] ?? (skillId === 'vg_revenge' ? 0.08 : 0);
+    if (heal) this.healFraction(heal);
+    if (rune === 'ar_msd_r2') this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.maxMp * 0.4);
+    if (skillId === 'ar_archon') this.mp = this.stats.maxMp;
+    if (activeRune?.specialTag === 'grant_shield' || rune === 'sr_tb_r3' || skillId === 'vg_charge') {
+      const fraction = rune === 'vg_wc_r3' ? 0.30 : rune === 'vg_br_r1' || rune === 'sr_ww_r2' ? 0.25 :
+        skillId === 'vg_charge' ? 0.12 : skill.behavior === 'ult_transform' ? 0.6 : 0.28;
+      this.shield = Math.max(this.shield, Math.round(this.stats.maxHp * fraction));
     }
-    if (activeRune?.specialTag === 'grant_shield') {
-      this.shield = Math.max(this.shield, Math.round(this.stats.maxHp * 0.28));
+    this.castRune = rune;
+    this.casting = skill.id;
+    try {
+      this.executeSkillBehavior(skill, activeRune?.specialTag, element, angle, targetWorldX, targetWorldY, skillLvlMult * runeDmgMult, radiusMult, activeRune?.projBonus ?? 0, char);
+    } finally {
+      this.castRune = this.casting = undefined;
     }
-
-    this.executeSkillBehavior(skill, activeRune?.specialTag, element, angle, targetWorldX, targetWorldY, skillLvlMult * runeDmgMult, radiusMult, activeRune?.projBonus ?? 0, char);
   }
 
-  private rollPlayerDamage(element: ElementType, ratioMult: number, isArea: boolean, isMelee: boolean, isProj: boolean, targetIsBoss: boolean): { dmg: number; isCrit: boolean } {
+  private healFraction(fraction: number) {
+    const h = Math.round(this.stats.maxHp * fraction);
+    this.hp = Math.min(this.stats.maxHp, this.hp + h);
+    this.addFloatingText(this.playerX, this.playerY - 28, '+' + h, '#5cff7d');
+
+  }
+
+  private rollPlayerDamage(element: ElementType, ratioMult: number, isArea: boolean, isMelee: boolean, isProj: boolean): { dmg: number; isCrit: boolean } {
     const raw = this.stats.rawMap;
-    const wRoll = this.stats.weaponMin + Math.random() * Math.max(1, this.stats.weaponMax - this.stats.weaponMin);
-    const flatAdd =
-      raw.flatPhys + raw.flatFire + raw.flatCold + raw.flatLightning + raw.flatPoison + raw.flatChaos;
-
-    let incPct = raw.incAllDmg;
-    if (element === 'physical') incPct += raw.incPhys;
-    if (element === 'fire') incPct += raw.incFire + raw.incElemental;
-    if (element === 'cold') incPct += raw.incCold + raw.incElemental;
-    if (element === 'lightning') incPct += raw.incLightning + raw.incElemental;
-    if (element === 'poison') incPct += raw.incPoison + raw.incDot;
-    if (element === 'chaos') incPct += raw.incChaos + raw.incDot;
-    if (isArea) incPct += raw.incArea;
-    if (isMelee) incPct += raw.incMelee;
-    if (isProj) incPct += raw.incProj;
-
+    const wRoll = this.stats.weaponMin + Math.random() * (this.stats.weaponMax - this.stats.weaponMin);
+    const base = scaledHit(raw, wRoll, element, isArea, isMelee, isProj);
     const primaryAttr = Math.max(this.stats.str, this.stats.dex, this.stats.int);
     const attrMult = 1 + primaryAttr * 0.0045;
-    const isCrit = Math.random() < this.stats.critChance;
+    const isCrit = Math.random() < this.stats.critChance + (this.castRune === 'vg_ham_r1' ? 0.15 : 0);
     const isDbl = Math.random() < this.stats.doubleDmgChance;
 
-    let dmg = (wRoll + flatAdd) * ratioMult * attrMult * (1 + incPct / 100);
+    let dmg = base * ratioMult * attrMult;
     if (isCrit) dmg *= this.stats.critMult;
     if (isDbl) dmg *= 2;
-    if (targetIsBoss) dmg *= this.stats.bossDmg;
+
 
     return { dmg: Math.max(1, Math.round(dmg)), isCrit };
   }
@@ -839,8 +956,9 @@ export class DungeonCombatRuntime {
             if (m.tier === 'dummy') continue;
             const d = Math.hypot(m.x - this.playerX, m.y - this.playerY);
             if (d < rad * 1.45 && d > 18) {
-              m.x -= ((m.x - this.playerX) / d) * 26;
-              m.y -= ((m.y - this.playerY) / d) * 26;
+                const x = m.x - ((m.x - this.playerX) / d) * 26;
+                const y = m.y - ((m.y - this.playerY) / d) * 26;
+                if (this.clearPath(m.x, m.y, x, y, 8)) { m.x = x; m.y = y; }
             }
           }
         }
@@ -877,11 +995,14 @@ export class DungeonCombatRuntime {
         this.slashes.push({ x: cx, y: cy, angle: 0, radius: rad, color, life: 0.28, maxLife: 0.28, fullCircle: true });
         this.spawnParticles(cx, cy, color, 26, 175);
         const hits = this.hitMonstersInRadius(cx, cy, rad, element, ratio, !isRangedSlam, char);
+        if (this.castRune === 'vg_ham_r2') {
+          this.aftershocks.push({ x: cx, y: cy, radius: rad, ratio, element, due: this.totalTime + 0.32 });
+        }
         if (specialTag === 'refund_rage' && hits > 0) {
           this.mp = Math.min(this.stats.maxMp, this.mp + hits * 4);
         }
         if (specialTag === 'sparks') {
-          this.spawnPlayerProjectiles(angle, 3, 390, 9, 'lightning', ratio * 0.5, 2, 1, 0, '#ffe44d');
+          this.spawnPlayerProjectiles(angle, 3, 390, 9, 'lightning', ratio * 0.5, 2, 1, 0, '#ffe44d', false, cx, cy);
         }
         this.smashPropsNear(cx, cy, rad, char);
         break;
@@ -889,28 +1010,30 @@ export class DungeonCombatRuntime {
       case 'dash_hit': {
         soundEngine.playDash();
         this.iframeTimer = 0.35;
-        const maxDist = 175;
-        const steps = 12;
-        let destX = this.playerX;
-        let destY = this.playerY;
+        const startX = this.playerX, startY = this.playerY;
+        const maxDist = Math.min(175, Math.hypot(targetX - startX, targetY - startY));
+        const steps = Math.ceil(maxDist / 4);
+        const canCross = ['ar_blink', 'vg_leap', 'sr_shadowstep'].includes(skill.id);
+        let destX = startX, destY = startY;
         for (let s = 1; s <= steps; s++) {
-          const tx = this.playerX + Math.cos(angle) * ((maxDist * s) / steps);
-          const ty = this.playerY + Math.sin(angle) * ((maxDist * s) / steps);
-          if (this.isWalkable(tx, ty, 10)) {
-            destX = tx;
-            destY = ty;
-            if (s % 3 === 0) this.afterimages.push({ x: tx, y: ty, life: 0.25 });
-          } else {
+          const tx = startX + Math.cos(angle) * maxDist * s / steps;
+          const ty = startY + Math.sin(angle) * maxDist * s / steps;
+          if (!this.isWalkable(tx, ty)) {
+            if (canCross) continue;
             break;
           }
+          destX = tx;
+          destY = ty;
+          if (s % 9 === 0) this.afterimages.push({ x: tx, y: ty, life: 0.25 });
         }
-        if (specialTag === 'fire_trail') {
+        this.dashTimer = 0;
+        if (specialTag === 'fire_trail' || this.castRune === 'vg_lp_r1') {
           this.zones.push({
             id: `zn_${this.seq++}`,
             fromPlayer: true,
             kind: 'fire_trail',
-            x: (this.playerX + destX) / 2,
-            y: (this.playerY + destY) / 2,
+            x: this.castRune === 'vg_lp_r1' ? destX : (startX + destX) / 2,
+            y: this.castRune === 'vg_lp_r1' ? destY : (startY + destY) / 2,
             radius: 56,
             element: 'fire',
             dps: this.stats.sheetDps * 0.7,
@@ -924,25 +1047,45 @@ export class DungeonCombatRuntime {
         this.playerY = destY;
         updateFOV(this.map, this.playerX, this.playerY, 11);
         const rad = (skill.aoeRadius ?? 80) * radiusMult;
-        this.slashes.push({ x: destX, y: destY, angle: 0, radius: rad, color, life: 0.22, maxLife: 0.22, fullCircle: true });
-        this.spawnParticles(destX, destY, color, 18, 140);
-        this.hitMonstersInRadius(destX, destY, rad, element, ratio, true, char);
-        this.smashPropsNear(destX, destY, rad, char);
+        const cx = skill.id === 'sr_tumble' ? startX : destX;
+        const cy = skill.id === 'sr_tumble' ? startY : destY;
+        this.slashes.push({ x: cx, y: cy, angle: 0, radius: rad, color, life: 0.22, maxLife: 0.22, fullCircle: true });
+        this.spawnParticles(cx, cy, color, 18, 140);
+        const hits = this.hitMonstersInRadius(cx, cy, rad, element, ratio, skill.classId !== 'arcanist', char);
+        if (this.castRune === 'sr_ss_r1' && hits) this.healFraction(0.15);
+        if (skill.id === 'vg_charge') {
+          for (const m of this.monsters) {
+            if (m.hp <= 0 || Math.hypot(m.x - cx, m.y - cy) <= rad + m.tpl.radius ||
+                pointToSegmentDist(m.x, m.y, startX, startY, cx, cy) > m.tpl.radius + 12) continue;
+            const roll = this.rollPlayerDamage(element, ratio, true, true, false);
+            this.applyDamageToMonster(m, roll.dmg, roll.isCrit, element, char);
+          }
+        }
+        this.smashPropsNear(cx, cy, rad, char);
         break;
       }
       case 'projectile': {
         if (skill.classId === 'ranger') soundEngine.playBow();
         else soundEngine.playSpell(element);
         const totalProj = Math.max(1, (skill.projCount ?? 1) + runeProjBonus + this.stats.projCountBonus);
-        const pierce = (skill.pierce ?? 0) + (char.ascendancy === 'deadeye' ? 1 : 0);
-        const speed = char.ascendancy === 'deadeye' ? 580 : 450;
-        const aoeHit = skill.aoeRadius ? skill.aoeRadius * radiusMult : 0;
-        const ring360 = specialTag === 'ring_360';
-        this.spawnPlayerProjectiles(angle, totalProj, speed, aoeHit > 0 ? 11 : 8, element, ratio, pierce, this.stats.chainCountBonus, aoeHit, color, ring360);
+        const pierce = (skill.pierce ?? 0) + (char.ascendancy === 'deadeye' ? 1 : 0) +
+          (this.castRune === 'ar_fb_r3' || this.castRune === 'ar_ms_r2' ? 1 : 0);
+        const speed = char.ascendancy === 'deadeye' ? 630 : 450;
+        const aoeHit = (skill.aoeRadius ?? (this.castRune === 'sr_ms_r2' ? 42 : 0)) * radiusMult;
+        const imbued = skill.classId === 'ranger' && this.buffs.imbue > 0;
+        const type = imbued ? this.imbuedElement : element;
+        const chains = this.stats.chainCountBonus + (imbued ? this.imbueChains : 0);
+        this.spawnPlayerProjectiles(angle, totalProj, speed, aoeHit > 0 ? 11 : 8, type, ratio, pierce,
+          chains, aoeHit, ELEMENT_COLORS[type], specialTag === 'ring_360');
         break;
       }
       case 'chain_arc': {
         soundEngine.playSpell('lightning');
+        if (skill.id === 'sr_imbue') {
+          this.buffs.imbue = skill.duration ?? 9;
+          this.imbuedElement = element;
+          this.imbueChains = 1 + runeProjBonus;
+        }
         const jumps = (skill.hitCount ?? 5) + runeProjBonus + this.stats.chainCountBonus;
         const searchRad = (skill.aoeRadius ?? 210) * radiusMult;
         const visited = new Set<string>();
@@ -956,7 +1099,7 @@ export class DungeonCombatRuntime {
           for (const m of this.monsters) {
             if (m.hp <= 0 || visited.has(m.id)) continue;
             const d = Math.hypot(m.x - curX, m.y - curY);
-            if (d <= bestD) {
+            if (d <= bestD && this.clearPath(j ? curX : this.playerX, j ? curY : this.playerY, m.x, m.y)) {
               bestD = d;
               best = m;
             }
@@ -964,7 +1107,7 @@ export class DungeonCombatRuntime {
           if (!best) break;
           visited.add(best.id);
           pts.push({ x: best.x, y: best.y });
-          const roll = this.rollPlayerDamage(element, ratio * Math.pow(0.94, j), false, false, false, best.tier === 'boss');
+          const roll = this.rollPlayerDamage(element, ratio * Math.pow(0.94, j), false, false, skill.classId === 'ranger');
           this.applyDamageToMonster(best, roll.dmg, roll.isCrit, element, char);
           curX = best.x;
           curY = best.y;
@@ -980,7 +1123,8 @@ export class DungeonCombatRuntime {
         const rad = (skill.aoeRadius ?? 125) * radiusMult;
         this.slashes.push({ x: this.playerX, y: this.playerY, angle: 0, radius: rad, color, life: 0.26, maxLife: 0.26, fullCircle: true });
         this.spawnParticles(this.playerX, this.playerY, color, 28, 185);
-        this.hitMonstersInRadius(this.playerX, this.playerY, rad, element, ratio, false, char);
+        const hits = this.hitMonstersInRadius(this.playerX, this.playerY, rad, element, ratio, skill.classId === 'vanguard', char);
+        if (this.castRune === 'vg_rnd_r2' && hits) this.healFraction(0.03 * hits);
         this.smashPropsNear(this.playerX, this.playerY, rad, char);
         break;
       }
@@ -988,7 +1132,7 @@ export class DungeonCombatRuntime {
         soundEngine.playSpell(element);
         const rad = (skill.aoeRadius ?? 115) * radiusMult;
         const dur = skill.duration ?? 4.5;
-        const sample = this.rollPlayerDamage(element, ratio, true, false, false, false);
+        const sample = this.rollPlayerDamage(element, ratio, true, false, false);
         this.zones.push({
           id: `zn_${this.seq++}`,
           fromPlayer: true,
@@ -998,6 +1142,7 @@ export class DungeonCombatRuntime {
           radius: rad,
           element,
           dps: sample.dmg * 2.2,
+          rune: this.castRune, isCrit: sample.isCrit,
           timer: dur,
           maxTimer: dur,
           tickAccum: 0,
@@ -1026,8 +1171,8 @@ export class DungeonCombatRuntime {
           for (const m of this.monsters) {
             if (m.hp <= 0) continue;
             const distToLine = pointToSegmentDist(m.x, m.y, this.playerX, this.playerY, endX, endY);
-            if (distToLine <= m.tpl.radius + 18) {
-              const roll = this.rollPlayerDamage(element, ratio, false, false, false, m.tier === 'boss');
+            if (distToLine <= m.tpl.radius + (this.castRune === 'ar_ry_r3' ? 32 : 18) && this.clearPath(this.playerX, this.playerY, m.x, m.y)) {
+              const roll = this.rollPlayerDamage(element, ratio, false, false, false);
               this.applyDamageToMonster(m, roll.dmg, roll.isCrit, element, char);
             }
           }
@@ -1044,7 +1189,7 @@ export class DungeonCombatRuntime {
           this.zones = this.zones.filter((z) => z.id !== oldest.id);
         }
         const dur = skill.duration ?? 12;
-        const sample = this.rollPlayerDamage(element, ratio, false, false, true, false);
+
         this.zones.push({
           id: `zn_totem_${this.seq++}`,
           fromPlayer: true,
@@ -1053,7 +1198,7 @@ export class DungeonCombatRuntime {
           y: this.isWalkable(targetX, targetY, 8) ? targetY : this.playerY,
           radius: 260,
           element,
-          dps: sample.dmg,
+          dps: 0, ratio, rune: this.castRune,
           timer: dur,
           maxTimer: dur,
           tickAccum: 0,
@@ -1066,7 +1211,7 @@ export class DungeonCombatRuntime {
         soundEngine.playSpell('chaos');
         const rad = (skill.aoeRadius ?? 150) * radiusMult;
         const dur = skill.duration ?? 3.5;
-        const sample = this.rollPlayerDamage(element, ratio, true, false, false, false);
+        const sample = this.rollPlayerDamage(element, ratio, true, false, false);
         this.zones.push({
           id: `zn_bh_${this.seq++}`,
           fromPlayer: true,
@@ -1076,6 +1221,7 @@ export class DungeonCombatRuntime {
           radius: rad,
           element,
           dps: sample.dmg * 1.9,
+          rune: this.castRune, isCrit: sample.isCrit,
           timer: dur,
           maxTimer: dur,
           tickAccum: 0,
@@ -1087,17 +1233,19 @@ export class DungeonCombatRuntime {
       case 'aura_buff': {
         soundEngine.playLevelUp();
         const dur = skill.duration ?? 9;
-        if (skill.id === 'vg_warcry' || skill.id === 'vg_bloodrage') this.buffs.warcry = dur;
+        if (skill.id === 'vg_warcry') this.buffs.warcry = dur;
+        else if (skill.id === 'vg_bloodrage') this.buffs.bloodrage = dur;
         else if (skill.id === 'ar_manashield') {
           this.buffs.manashield = dur;
-          this.shield = Math.max(this.shield, Math.round(this.stats.maxHp * 0.35));
+          this.reflectShield = this.castRune === 'ar_msd_r3';
+          this.shield = Math.max(this.shield, Math.round(this.stats.maxHp * (this.reflectShield ? 0.55 : 0.35)));
         } else {
           this.buffs.windwalk = dur;
         }
         this.refreshStats(char);
         const rad = (skill.aoeRadius ?? 125) * radiusMult;
         this.slashes.push({ x: this.playerX, y: this.playerY, angle: 0, radius: rad, color, life: 0.3, maxLife: 0.3, fullCircle: true });
-        this.hitMonstersInRadius(this.playerX, this.playerY, rad, element, ratio, false, char);
+        this.hitMonstersInRadius(this.playerX, this.playerY, rad, this.castRune === 'ar_msd_r1' ? 'lightning' : element, ratio, false, char);
         break;
       }
       case 'ult_transform': {
@@ -1127,7 +1275,9 @@ export class DungeonCombatRuntime {
     chain: number,
     aoeOnHit: number,
     color: string,
-    fullRing = false
+    fullRing = false,
+    originX = this.playerX,
+    originY = this.playerY
   ) {
     const spread = fullRing ? (Math.PI * 2 * (count - 1)) / Math.max(1, count) : Math.min(1.15, (count - 1) * 0.14);
     for (let i = 0; i < count; i++) {
@@ -1137,12 +1287,11 @@ export class DungeonCombatRuntime {
           : fullRing
             ? centerAngle + (i / count) * Math.PI * 2
             : centerAngle - spread / 2 + (spread * i) / (count - 1);
-      const roll = this.rollPlayerDamage(element, ratio, aoeOnHit > 0, false, true, false);
+      const roll = this.rollPlayerDamage(element, ratio, aoeOnHit > 0, false, true);
       this.projectiles.push({
         id: `prj_${this.seq++}`,
         fromPlayer: true,
-        x: this.playerX + Math.cos(ang) * 16,
-        y: this.playerY + Math.sin(ang) * 16,
+        x: originX, y: originY, rune: this.castRune,
         vx: Math.cos(ang) * speed,
         vy: Math.sin(ang) * speed,
         radius,
@@ -1170,9 +1319,9 @@ export class DungeonCombatRuntime {
   ): number {
     let hits = 0;
     for (const m of this.monsters) {
-      if (m.hp <= 0) continue;
-      if (Math.hypot(m.x - cx, m.y - cy) <= radius + m.tpl.radius) {
-        const roll = this.rollPlayerDamage(element, ratio, true, isMelee, false, m.tier === 'boss');
+      if (m.hp <= 0 || (m.shieldActiveTimer > 0 && m.tier !== 'dummy')) continue;
+      if (Math.hypot(m.x - cx, m.y - cy) <= radius + m.tpl.radius && this.clearPath(cx, cy, m.x, m.y)) {
+        const roll = this.rollPlayerDamage(element, ratio, true, isMelee, false);
         this.applyDamageToMonster(m, roll.dmg, roll.isCrit, element, char);
         hits++;
       }
@@ -1196,12 +1345,12 @@ export class DungeonCombatRuntime {
       const dx = m.x - cx;
       const dy = m.y - cy;
       const dist = Math.hypot(dx, dy);
-      if (dist > radius + m.tpl.radius) continue;
+      if (dist > radius + m.tpl.radius || !this.clearPath(cx, cy, m.x, m.y)) continue;
       const mAng = Math.atan2(dy, dx);
       let diff = Math.abs(mAng - angle);
       if (diff > Math.PI) diff = Math.PI * 2 - diff;
       if (diff <= halfArcRad || dist < 26) {
-        const roll = this.rollPlayerDamage(element, ratio, true, isMelee, false, m.tier === 'boss');
+        const roll = this.rollPlayerDamage(element, ratio, true, isMelee, false);
         this.applyDamageToMonster(m, roll.dmg, roll.isCrit, element, char);
       }
     }
@@ -1239,16 +1388,31 @@ export class DungeonCombatRuntime {
     isCrit: boolean,
     element: ElementType,
     char: CharacterSave,
-    isProc = false
+    isProc = false,
+    rune = isProc ? undefined : this.castRune
   ) {
-    if (m.hp <= 0) return;
+    if (m.hp <= 0 || this.hp <= 0) return;
 
     if (m.shieldActiveTimer > 0 && m.tier !== 'dummy') {
       this.addFloatingText(m.x, m.y - 22, '免疫圣盾', '#fff2b2', 0.85);
       return;
     }
 
-    let dmg = rawDmg;
+    let dmg = Math.round(rawDmg * (m.tier !== 'normal' && m.tier !== 'dummy' ? this.stats.bossDmg : 1));
+    const triad = element === 'fire' || element === 'cold' || element === 'lightning';
+    let reduction = this.map.difficulty === 'hell' && m.tier !== 'dummy' ? 0.28 : 0;
+    if (element !== 'chaos') {
+      reduction = Math.max(0, reduction - (element === 'physical' ? this.stats.armorPen : this.stats.elePen));
+      if (element === 'physical' && (m.armorBreakUntil ?? 0) > this.totalTime) reduction -= 0.15;
+      if (triad && this.stats.activeRunewordIds.has('rw_infinity') &&
+          Math.hypot(m.x - this.playerX, m.y - this.playerY) <= 240) reduction -= 0.45;
+      if (triad && this.stats.activeKeystones.has('elemental_equilibrium')) {
+        if ((m.exposureUntil ?? 0) > this.totalTime && m.lastElement !== element) reduction -= 0.35;
+        m.lastElement = element;
+        m.exposureUntil = this.totalTime + 4;
+      }
+    }
+    dmg = Math.max(1, Math.round(dmg * (1 - reduction)));
 
     // Shocked enemies take +25% amplified damage!
     if (m.shockTimer > 0) dmg = Math.round(dmg * 1.25);
@@ -1259,12 +1423,7 @@ export class DungeonCombatRuntime {
       dmg += Math.round(Math.min(crushCap, m.hp * 0.05));
     }
 
-    // Hell monster resistance aura mitigated by player armorPen / elePen
-    if (this.map.difficulty === 'hell' && m.tier !== 'dummy') {
-      const pen = element === 'physical' ? this.stats.armorPen : this.stats.elePen;
-      const effMonsterDR = Math.max(0, 0.28 - pen * 0.5);
-      dmg = Math.max(1, Math.round(dmg * (1 - effMonsterDR)));
-    }
+
 
     // Training dummy tracking
     if (m.tier === 'dummy') {
@@ -1300,19 +1459,31 @@ export class DungeonCombatRuntime {
 
     // Status ailments: Freeze, Shock, Bleed, Poison
     const raw = this.stats.rawMap;
-    if ((element === 'cold' || raw.freezeChance > 0) && Math.random() < (0.16 + raw.freezeChance / 100) && m.tier !== 'boss') {
+    const elemental = triad && char.ascendancy === 'elementalist';
+    if (elemental) {
+      m.burnDps = Math.max(m.burnDps ?? 0, dmg * 0.2);
+      m.burnTime = 3;
+    }
+    const freeze = ['ar_bk_r2', 'ar_ms_r2', 'ar_bh_r2', 'ar_mt_r1', 'sr_tb_r2', 'sr_im_r2', 'vg_chg_r3'].includes(rune ?? '');
+    const coldChance = this.casting === 'ar_frost_nova' || rune === 'vg_es_r3' ? 0.75 : element === 'cold' ? 0.16 : 0;
+    if (m.tier !== 'boss' && (freeze || Math.random() < coldChance + raw.freezeChance / 100)) {
       m.frozenTimer = Math.max(m.frozenTimer, 1.6);
     }
-    if ((element === 'lightning' || raw.shockChance > 0) && Math.random() < (0.2 + raw.shockChance / 100)) {
-      m.shockTimer = 3.5;
-    }
-    if (raw.bleedChance > 0 && Math.random() < raw.bleedChance / 100) {
+    if (element === 'cold') m.slowUntil = this.totalTime + 1;
+    if (rune === 'vg_wc_r2') m.weakenedUntil = this.totalTime + 5;
+    if (rune === 'vg_cleave_r3' || rune === 'sr_pr_r3' || this.casting === 'ar_ray') m.armorBreakUntil = this.totalTime + 4;
+    if (rune === 'vg_ta_r3') this.healFraction(0.03);
+    const paralyze = rune === 'ar_cl_r2' || rune === 'sr_bf_r2';
+    if (paralyze && m.tier !== 'boss') m.frozenTimer = Math.max(m.frozenTimer, 0.6);
+    if (elemental || paralyze || rune === 'vg_ta_r2' || rune === 'sr_ar_r1' ||
+        Math.random() < (element === 'lightning' ? 0.2 : 0) + raw.shockChance / 100) m.shockTimer = 3.5;
+    if ((!isProc && this.casting === 'vg_rend') || rune === 'vg_cleave_r3' || Math.random() < raw.bleedChance / 100) {
       m.bleedDps = Math.max(m.bleedDps, Math.round(dmg * 0.35));
       m.bleedTimer = 3.5;
     }
-    if ((element === 'poison' || raw.poisonChance > 0) && Math.random() < 0.3 + raw.poisonChance / 100) {
+    if (Math.random() < (element === 'poison' ? 0.3 : 0) + raw.poisonChance / 100) {
       m.poisonDps = Math.max(m.poisonDps, Math.round(dmg * 0.38));
-      m.poisonTimer = 4.0;
+      m.poisonTimer = 4;
     }
 
     // Player Life on Hit & Leech
@@ -1320,7 +1491,7 @@ export class DungeonCombatRuntime {
       const heal = Math.round(this.stats.lifeOnHit + dmg * this.stats.lifeSteal);
       if (heal > 0) this.hp = Math.min(this.stats.maxHp, this.hp + heal);
       const mLeech = Math.round(dmg * this.stats.manaSteal);
-      if (mLeech > 0 && char.classId !== 'vanguard') this.mp = Math.min(this.stats.maxMp, this.mp + mLeech);
+      if (mLeech > 0) this.mp = Math.min(this.stats.maxMp, this.mp + mLeech);
     }
 
     // Vampiric / Thorns / Electrified Elite Affix Reactions
@@ -1333,7 +1504,7 @@ export class DungeonCombatRuntime {
         const a = sAng + (s * Math.PI * 2) / 3;
         this.projectiles.push({
           id: `eprj_${this.seq++}`,
-          fromPlayer: false,
+          fromPlayer: false, source: m,
           x: m.x,
           y: m.y,
           vx: Math.cos(a) * 195,
@@ -1354,17 +1525,20 @@ export class DungeonCombatRuntime {
 
     // Cast-on-Crit (CoC) Nova affix proc!
     if (isCrit && !isProc && this.stats.cocNova > 0 && Math.random() < this.stats.cocNova) {
-      this.slashes.push({ x: m.x, y: m.y, angle: 0, radius: 95, color: '#63d8ff', life: 0.22, maxLife: 0.22, fullCircle: true });
+      const nova: ElementType = this.stats.activeUniqueIds.has('u_sunfury') ||
+        this.stats.activeKeystones.has('crimson_dance') ? 'fire' :
+        this.stats.activeKeystones.has('elemental_equilibrium') && element === 'lightning' ? 'cold' : 'lightning';
+      this.slashes.push({ x: m.x, y: m.y, angle: 0, radius: 95, color: ELEMENT_COLORS[nova], life: 0.22, maxLife: 0.22, fullCircle: true });
       for (const near of this.monsters) {
-        if (near.hp > 0 && Math.hypot(near.x - m.x, near.y - m.y) <= 105) {
-          this.applyDamageToMonster(near, Math.round(dmg * 0.55), false, 'lightning', char, true);
+        if (near.hp > 0 && Math.hypot(near.x - m.x, near.y - m.y) <= 105 && this.clearPath(m.x, m.y, near.x, near.y)) {
+          this.applyDamageToMonster(near, Math.round(rawDmg * 0.55), false, nova, char, true);
         }
       }
     }
 
     // Culling Strike check (< cullThreshold HP instant execution!)
     if (m.hp > 0 && this.stats.cullThreshold > 0) {
-      const cap = m.tier === 'boss' ? this.stats.cullThreshold * 0.5 : this.stats.cullThreshold;
+      const cap = m.tier === 'boss' ? 0 : this.stats.cullThreshold;
       if (m.hp / m.maxHp <= cap) {
         m.hp = 0;
         this.addFloatingText(m.x, m.y - 34, '★ 处决斩杀!', '#ff4dff', 1.35);
@@ -1386,18 +1560,20 @@ export class DungeonCombatRuntime {
   }
 
   private handleMonsterDeath(m: MonsterEntity, char: CharacterSave) {
+    if (m.deathHandled || m.tier === 'dummy') return;
+    m.deathHandled = true;
     m.hp = 0;
     this.bloodDecals.push({ x: m.x, y: m.y + 6, color: 'rgba(115, 18, 24, 0.55)', size: 10 + Math.random() * 8 });
     if (this.bloodDecals.length > 140) this.bloodDecals.shift();
     this.spawnParticles(m.x, m.y, '#b81d24', 14, 130);
 
     // Life & Mana on Kill
-    if (this.stats.lifeOnKill > 0) this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.lifeOnKill);
+    if (this.hp > 0 && this.stats.lifeOnKill > 0) this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.lifeOnKill);
     if (this.stats.manaOnKill > 0) this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.manaOnKill);
 
     // Cursed chest kill counter
     for (const p of this.map.props) {
-      if (p.kind === 'cursed_chest' && p.curseTimer !== undefined && !p.opened) {
+      if (p.id === m.curseId && p.kind === 'cursed_chest' && p.curseTimer !== undefined && !p.opened) {
         p.curseKills = (p.curseKills ?? 0) + 1;
         if (p.curseKills >= (p.curseTargetKills ?? 12)) {
           p.opened = true;
@@ -1410,13 +1586,14 @@ export class DungeonCombatRuntime {
     }
 
     // Corpse Explosion affix / Occultist proc!
-    if (this.stats.corpseExplode > 0 && Math.random() < this.stats.corpseExplode) {
+    const voidBurst = char.ascendancy === 'occultist' && (m.shockTimer > 0 || m.poisonTimer > 0);
+    if (voidBurst || (this.stats.corpseExplode > 0 && Math.random() < this.stats.corpseExplode)) {
       const ceDmg = Math.round(m.maxHp * 0.14 + this.stats.sheetDps * 0.8);
-      this.slashes.push({ x: m.x, y: m.y, angle: 0, radius: 105, color: '#ff4d29', life: 0.25, maxLife: 0.25, fullCircle: true });
+      this.slashes.push({ x: m.x, y: m.y, angle: 0, radius: 105, color: voidBurst ? ELEMENT_COLORS.chaos : ELEMENT_COLORS.fire, life: 0.25, maxLife: 0.25, fullCircle: true });
       soundEngine.playHeavySlam();
       for (const other of this.monsters) {
-        if (other.hp > 0 && Math.hypot(other.x - m.x, other.y - m.y) <= 110) {
-          this.applyDamageToMonster(other, ceDmg, false, 'fire', char, true);
+        if (other.hp > 0 && Math.hypot(other.x - m.x, other.y - m.y) <= 110 && this.clearPath(m.x, m.y, other.x, other.y)) {
+          this.applyDamageToMonster(other, ceDmg, false, voidBurst ? 'chaos' : 'fire', char, true);
         }
       }
     }
@@ -1446,7 +1623,8 @@ export class DungeonCombatRuntime {
           ...m,
           id: `mob_split_${this.seq++}`,
           name: `分裂体 · ${m.tpl.name}`,
-          x: m.x + (s === 0 ? -18 : 18),
+          deathHandled: false, bleedTimer: 0, poisonTimer: 0, burnTime: 0, frozenTimer: 0,
+          x: this.isWalkable(m.x + (s ? 18 : -18), m.y, 8) ? m.x + (s ? 18 : -18) : m.x,
           y: m.y,
           hp: Math.round(m.maxHp * 0.32),
           maxHp: Math.round(m.maxHp * 0.32),
@@ -1463,6 +1641,7 @@ export class DungeonCombatRuntime {
     const gainedXp = Math.max(1, Math.round(rawXp * diffMult));
 
     // Drops!
+    if (m.tier !== 'normal') this.lootMisses++;
     const quantMult = 1 + (this.map.mapModifiers?.quantBonus ?? 0) / 100;
     if (Math.random() < 0.58 * quantMult || m.tier !== 'normal') {
       const gold = Math.round((5 + m.level * 3.8) * (m.tier === 'boss' ? 8 : m.tier === 'rare' ? 3.5 : 1) * (1 + this.stats.goldFind / 100));
@@ -1472,8 +1651,7 @@ export class DungeonCombatRuntime {
     if (Math.random() < 0.16 || m.tier === 'boss') {
       this.groundLoots.push({
         id: `loot_${this.seq++}`,
-        x: m.x + (Math.random() - 0.5) * 28,
-        y: m.y + (Math.random() - 0.5) * 28,
+        ...this.dropPosition(m.x, m.y, (Math.random() - 0.5) * 28, (Math.random() - 0.5) * 28),
         dropAnim: 1,
         kind: Math.random() < 0.55 ? 'potion_hp' : 'potion_mp'
       });
@@ -1485,7 +1663,8 @@ export class DungeonCombatRuntime {
 
     for (let r = 0; r < dropRolls; r++) {
       if (Math.random() < equipDropChance) {
-        this.dropRandomLoot(m.x + (Math.random() - 0.5) * 44, m.y + (Math.random() - 0.5) * 44, char, m.tier === 'boss');
+        const pos = this.dropPosition(m.x, m.y, (Math.random() - 0.5) * 44, (Math.random() - 0.5) * 44);
+        this.dropRandomLoot(pos.x, pos.y, char, m.tier === 'boss');
       }
     }
 
@@ -1511,8 +1690,7 @@ export class DungeonCombatRuntime {
       }
       this.groundLoots.push({
         id: `loot_${this.seq++}`,
-        x: m.x + (Math.random() - 0.5) * 38,
-        y: m.y + (Math.random() - 0.5) * 38,
+        ...this.dropPosition(m.x, m.y, (Math.random() - 0.5) * 38, (Math.random() - 0.5) * 38),
         dropAnim: 1,
         kind: 'currency',
         currencyId: chosenCur,
@@ -1527,8 +1705,7 @@ export class DungeonCombatRuntime {
       soundEngine.playRuneDrop();
       this.groundLoots.push({
         id: `loot_${this.seq++}`,
-        x: m.x + (Math.random() - 0.5) * 42,
-        y: m.y + (Math.random() - 0.5) * 42,
+        ...this.dropPosition(m.x, m.y, (Math.random() - 0.5) * 42, (Math.random() - 0.5) * 42),
         dropAnim: 1,
         kind: 'socketable',
         socketable: sock
@@ -1537,13 +1714,12 @@ export class DungeonCombatRuntime {
 
     // Boss special drops: Abyssal Atlas Map Stones (in Hell / Maps) + Apostle Keys + Lv.100 Pinnacle Victory!
     if (m.tier === 'boss') {
-      if (this.map.difficulty === 'hell' || this.map.mapTier) {
+      if (this.map.difficulty === 'hell' && this.map.globalFloor === 25 && this.map.mapTier !== 17) {
         const nextTier = Math.min(16, Math.max(1, (this.map.mapTier ?? 0) + (Math.random() < 0.65 ? 1 : 0)));
         const mapStone = generateMapStone(nextTier);
         this.groundLoots.push({
           id: `loot_${this.seq++}`,
-          x: m.x + 24,
-          y: m.y - 16,
+          ...this.dropPosition(m.x, m.y, 24, -16),
           dropAnim: 1,
           kind: 'equip',
           equip: mapStone
@@ -1590,13 +1766,14 @@ export class DungeonCombatRuntime {
 
         if (leveledUp) {
           soundEngine.playLevelUp();
+          this.refreshStats({ ...c, level });
           this.hp = this.stats.maxHp;
           this.mp = this.stats.maxMp;
           this.showBanner(`等级提升！Lv.${level}`, '获得 +5 属性点、+1 技能专精点、+1 星盘天赋点！', '#ffe066');
         }
 
         const nextAtlas =
-          m.tier === 'boss' && (this.map.difficulty === 'hell' && this.map.globalFloor === 25)
+          m.tier === 'boss' && (!this.map.mapTier && this.map.difficulty === 'hell' && this.map.globalFloor === 25)
             ? Math.max(1, c.highestAtlasTier)
             : m.tier === 'boss' && this.map.mapTier && this.map.mapTier < 16
               ? Math.max(c.highestAtlasTier, this.map.mapTier + 1)
@@ -1605,19 +1782,23 @@ export class DungeonCombatRuntime {
         return {
           ...c,
           level,
-          xp,
+          xp: level >= 100 ? 0 : xp,
           statPoints,
           skillPoints,
           passivePoints,
           kills: c.kills + 1,
           bossKills: c.bossKills + (m.tier === 'boss' ? 1 : 0),
-          pityCounter: c.pityCounter + (m.tier !== 'normal' ? 1 : 0),
+          pityCounter: this.lootMisses,
           highestAtlasTier: nextAtlas,
           pinnacleCleared: c.pinnacleCleared || m.tpl.id === 'uber_azathoth'
         };
       });
       return { ...prev, characters: chars };
     });
+  }
+
+  private dropPosition(x: number, y: number, dx: number, dy: number) {
+    return this.clearPath(x, y, x + dx, y + dy, 2) ? { x: x + dx, y: y + dy } : { x, y };
   }
 
   private dropGold(x: number, y: number, amount: number) {
@@ -1633,7 +1814,7 @@ export class DungeonCombatRuntime {
 
   private dropRandomLoot(x: number, y: number, char: CharacterSave, isBoss: boolean) {
     const effMf = this.stats.magicFind + (this.map.mapModifiers?.rarityBonus ?? 0) + (isBoss ? 85 : 0);
-    const pityTriggered = char.pityCounter >= 16;
+    const pityTriggered = this.lootMisses >= 16;
     const item = generateEquipment({
       iLvl: this.map.monsterLevel + (isBoss ? 2 : 0),
       classId: char.classId,
@@ -1643,9 +1824,10 @@ export class DungeonCombatRuntime {
 
     if (item.rarity === 'legendary' || item.rarity === 'set') {
       soundEngine.playLegendaryDrop();
-      this.onMutateAccount((prev) => ({
+      this.lootMisses = 0;
+      this.onMutateAccount(prev => ({
         ...prev,
-        characters: prev.characters.map((c) => (c.id === prev.activeCharId ? { ...c, pityCounter: 0 } : c))
+        characters: prev.characters.map(c => c.id === char.id ? { ...c, pityCounter: 0 } : c)
       }));
     }
 
@@ -1671,14 +1853,21 @@ export class DungeonCombatRuntime {
       if (item.rarity === 'legendary' || item.rarity === 'set') soundEngine.playLegendaryDrop();
       this.groundLoots.push({
         id: `loot_${this.seq++}`,
-        x: x + Math.cos(ang) * 28,
-        y: y + Math.sin(ang) * 28,
+        ...this.dropPosition(x, y, Math.cos(ang) * 28, Math.sin(ang) * 28),
         dropAnim: 1,
         kind: 'equip',
         equip: item
       });
     }
     this.dropGold(x, y + 20, Math.round((25 + this.map.monsterLevel * 12) * (1 + this.stats.goldFind / 100)));
+  }
+
+  public pickupNearest() {
+    const distance = (l: GroundLoot) => Math.hypot(l.x - this.playerX, l.y - this.playerY);
+    const loot = this.groundLoots.filter(l => ['equip', 'socketable', 'apostle_key'].includes(l.kind) &&
+      distance(l) <= 145 && this.clearPath(this.playerX, this.playerY, l.x, l.y))
+      .sort((a, b) => distance(a) - distance(b))[0];
+    if (loot) this.pickupLoot(loot.id);
   }
 
   public pickupLoot(lootId: string): boolean {
@@ -1758,7 +1947,7 @@ export class DungeonCombatRuntime {
       const eq = loot.equip;
       this.onMutateAccount((prev) => {
         const active = prev.characters.find((c) => c.id === prev.activeCharId);
-        if (!active || active.inventory.length >= 40) return prev;
+        if (!active || active.dead || active.inventory.some(i => i.uid === eq.uid) || active.inventory.length >= 40) return prev;
         picked = true;
         const nextUniques =
           eq.uniqueId && !prev.discoveredUniques.includes(eq.uniqueId)
@@ -1796,6 +1985,11 @@ export class DungeonCombatRuntime {
     }
 
     let mitigated = rawIncoming;
+    if (attacker && (attacker.weakenedUntil ?? 0) > this.totalTime) mitigated *= 0.75;
+    // Only direct attacks can crit. Reduction affects the bonus, never the base hit.
+    if (attacker && Math.random() < 0.05) {
+      mitigated *= 1 + 0.5 * Math.max(0, 1 - this.stats.rawMap.critReduction / 100);
+    }
     if (element === 'physical') {
       const mLvl = attacker?.level ?? this.map.monsterLevel;
       const dr = this.stats.armor / (this.stats.armor + 50 * Math.max(1, mLvl));
@@ -1826,17 +2020,18 @@ export class DungeonCombatRuntime {
 
     // Cast-when-Damage-Taken (CWDT) Frost Nova proc!
     if (this.stats.cwdtNova > 0 && Math.random() < this.stats.cwdtNova) {
-      this.slashes.push({ x: this.playerX, y: this.playerY, angle: 0, radius: 120, color: '#63d8ff', life: 0.25, maxLife: 0.25, fullCircle: true });
+      const nova: ElementType = this.stats.activeUniqueIds.has('u_andariel') ? 'poison' : 'cold';
+      this.slashes.push({ x: this.playerX, y: this.playerY, angle: 0, radius: 120, color: ELEMENT_COLORS[nova], life: 0.25, maxLife: 0.25, fullCircle: true });
       for (const m of this.monsters) {
-        if (m.hp > 0 && Math.hypot(m.x - this.playerX, m.y - this.playerY) <= 125) {
-          if (m.tier !== 'boss') m.frozenTimer = Math.max(m.frozenTimer, 1.5);
-          this.applyDamageToMonster(m, Math.round(this.stats.sheetDps * 0.65), false, 'cold', char, true);
+        if (m.hp > 0 && Math.hypot(m.x - this.playerX, m.y - this.playerY) <= 125 && this.clearPath(this.playerX, this.playerY, m.x, m.y)) {
+          if (nova === 'cold' && m.tier !== 'boss') m.frozenTimer = Math.max(m.frozenTimer, 1.5);
+          this.applyDamageToMonster(m, Math.round(this.stats.sheetDps * 0.65), false, nova, char, true);
         }
       }
     }
 
     // Vampiric enemy heals on hit
-    if (attacker && attacker.affixes.includes('vampiric')) {
+    if (attacker && attacker.hp > 0 && attacker.affixes.includes('vampiric')) {
       attacker.hp = Math.min(attacker.maxHp, attacker.hp + finalDmg * 3);
     }
 
@@ -1847,6 +2042,11 @@ export class DungeonCombatRuntime {
       finalDmg -= absorbed;
     }
 
+    if (finalDmg > 0 && this.buffs.manashield > 0) {
+      const paid = Math.min(Math.floor(this.mp), Math.round(finalDmg * 0.30));
+      this.mp -= paid;
+      finalDmg -= paid;
+    }
     if (finalDmg > 0) {
       this.hp -= finalDmg;
       soundEngine.playPlayerHurt();
@@ -1861,6 +2061,7 @@ export class DungeonCombatRuntime {
 
   private handlePlayerDeath(char: CharacterSave) {
     if (char.hardcore) {
+      this.hp = 0;
       this.onMutateAccount((prev) => ({
         ...prev,
         characters: prev.characters.map((c) => (c.id === prev.activeCharId ? { ...c, dead: true } : c))
@@ -1886,7 +2087,8 @@ export class DungeonCombatRuntime {
     }));
 
     this.hp = this.stats.maxHp;
-    this.mp = char.classId === 'vanguard' ? 20 : this.stats.maxMp;
+    this.mp = char.classId === 'vanguard' ? Math.min(20, this.stats.maxMp) : this.stats.maxMp;
+    this.dashTimer = this.frozenFor = 0;
     this.iframeTimer = 2.5;
     this.playerX = this.map.spawnX;
     this.playerY = this.map.spawnY;
@@ -1937,23 +2139,26 @@ export class DungeonCombatRuntime {
     if (char.classId === 'vanguard') {
       // Rage slowly decays when out of combat, or stays steady during Avatar Ult
       if (this.buffs.ult > 0) this.mp = Math.min(this.stats.maxMp, this.mp + 15 * clampedDt);
-      else if (!this.mouseLeftDown && !this.mouseRightDown) this.mp = Math.max(0, this.mp - 2.2 * clampedDt);
+      else {
+        const decay = !this.mouseLeftDown && !this.mouseRightDown ? 2.2 : 0;
+        this.mp = Math.min(this.stats.maxMp, Math.max(0, this.mp + (this.stats.mpRegen - decay) * clampedDt));
+      }
     } else {
       this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.mpRegen * townMult * clampedDt);
     }
 
     // Player Movement (WASD / Arrow keys + Dash burst)
-    const worldMouseX = this.cameraX - canvasW / 2 + this.mouseScreenX;
-    const worldMouseY = this.cameraY - canvasH / 2 + this.mouseScreenY;
+    const { x: worldMouseX, y: worldMouseY } = this.screenToWorld(canvasW, canvasH);
     this.aimAngle = Math.atan2(worldMouseY - this.playerY, worldMouseX - this.playerX);
     this.updateFacingFromAngle(this.aimAngle);
 
-    if (this.dashTimer > 0) {
-      this.dashTimer -= clampedDt;
-      const nx = this.playerX + this.dashVx * clampedDt;
-      const ny = this.playerY + this.dashVy * clampedDt;
-      if (this.isWalkable(nx, this.playerY, 10)) this.playerX = nx;
-      if (this.isWalkable(this.playerX, ny, 10)) this.playerY = ny;
+    if (this.frozenFor > 0) {
+      this.frozenFor = Math.max(0, this.frozenFor - clampedDt);
+      this.isMoving = false;
+    } else if (this.dashTimer > 0) {
+      const step = Math.min(clampedDt, this.dashTimer);
+      this.dashTimer -= step;
+      this.movePlayer(this.dashVx * step, this.dashVy * step);
       this.afterimages.push({ x: this.playerX, y: this.playerY, life: 0.18 });
       updateFOV(this.map, this.playerX, this.playerY, 11);
     } else {
@@ -1967,10 +2172,7 @@ export class DungeonCombatRuntime {
       if (mx !== 0 || my !== 0) {
         const len = Math.hypot(mx, my);
         const speed = 158 * this.stats.moveSpeedMult;
-        const nx = this.playerX + (mx / len) * speed * clampedDt;
-        const ny = this.playerY + (my / len) * speed * clampedDt;
-        if (this.isWalkable(nx, this.playerY, 10)) this.playerX = nx;
-        if (this.isWalkable(this.playerX, ny, 10)) this.playerY = ny;
+        this.movePlayer((mx / len) * speed * clampedDt, (my / len) * speed * clampedDt);
         this.isMoving = true;
         this.playerAnimTime += clampedDt * 9;
         updateFOV(this.map, this.playerX, this.playerY, 11);
@@ -1990,10 +2192,10 @@ export class DungeonCombatRuntime {
 
     // Continuous Hold-to-Attack / Channeling on LMB (Slot 0) & RMB (Slot 1)
     if (this.mouseLeftDown) {
-      this.castSkillSlot(0, char, worldMouseX, worldMouseY);
+      this.castSkillSlot(0, char, worldMouseX, worldMouseY, true);
     }
     if (this.mouseRightDown) {
-      this.castSkillSlot(1, char, worldMouseX, worldMouseY);
+      this.castSkillSlot(1, char, worldMouseX, worldMouseY, true);
     }
 
     // Magnetic Auto-Pickup for Gold, Potions, and Crafting Currencies!
@@ -2002,11 +2204,11 @@ export class DungeonCombatRuntime {
       if (l.dropAnim > 0) l.dropAnim = Math.max(0, l.dropAnim - clampedDt * 4);
       const dist = Math.hypot(l.x - this.playerX, l.y - this.playerY);
       if (l.kind === 'gold' || l.kind === 'currency' || l.kind === 'potion_hp' || l.kind === 'potion_mp') {
-        if (dist < 105) {
+        if (dist < 105 && this.clearPath(l.x, l.y, this.playerX, this.playerY)) {
           l.x += ((this.playerX - l.x) / Math.max(1, dist)) * 320 * clampedDt;
           l.y += ((this.playerY - l.y) / Math.max(1, dist)) * 320 * clampedDt;
         }
-        if (dist < 24) {
+        if (dist < 24 && this.clearPath(l.x, l.y, this.playerX, this.playerY)) {
           this.pickupLoot(l.id);
         }
       }
@@ -2017,8 +2219,8 @@ export class DungeonCombatRuntime {
       if (p.breakAnimTime > 0) p.breakAnimTime = Math.max(0, p.breakAnimTime - clampedDt);
       if (p.kind === 'cursed_chest' && p.curseTimer !== undefined && !p.opened) {
         p.curseTimer -= clampedDt;
-        if (Math.random() < clampedDt * 0.45) {
-          this.spawnCursedWave(p.x, p.y, 2);
+        if (Math.ceil((p.curseTimer + clampedDt) / 3) !== Math.ceil(p.curseTimer / 3) && p.curseTimer > 0) {
+          this.spawnCursedWave(p.x, p.y, 2, p.id);
         }
         if (p.curseTimer <= 0) {
           p.opened = true;
@@ -2029,7 +2231,13 @@ export class DungeonCombatRuntime {
       }
     }
 
-    // Update Monsters AI & Elite Affixes
+    this.aftershocks = this.aftershocks.filter(a => {
+      if (this.totalTime < a.due) return true;
+      this.slashes.push({ x: a.x, y: a.y, angle: 0, radius: a.radius, color: ELEMENT_COLORS[a.element],
+        life: 0.24, maxLife: 0.24, fullCircle: true });
+      this.hitMonstersInRadius(a.x, a.y, a.radius, a.element, a.ratio, true, char);
+      return false;
+    });
     this.updateMonsters(clampedDt, char);
 
     // Update Projectiles & Ground Zones
@@ -2059,29 +2267,61 @@ export class DungeonCombatRuntime {
     this.cameraY += (this.playerY - this.cameraY) * Math.min(1, clampedDt * 11);
   }
 
+  // Cache one reverse BFS for all pursuing enemies until the player changes tile.
+  private routeGoal = -1;
+  private routes = new Int32Array(0);
+
+  private pathStep(m: MonsterEntity) {
+    const { width, height, tiles } = this.map;
+    const index = (x: number, y: number) => Math.floor(y / TILE_SIZE) * width + Math.floor(x / TILE_SIZE);
+    const goal = index(this.playerX, this.playerY);
+    if (goal !== this.routeGoal) {
+      this.routeGoal = goal;
+      const routes = this.routes = new Int32Array(width * height).fill(-1);
+      routes[goal] = goal;
+      const queue = [goal];
+      for (let i = 0; i < queue.length; i++) {
+        const cell = queue[i];
+        for (const next of [cell - 1, cell + 1, cell - width, cell + width]) {
+          if (routes[next] !== -1 || Math.abs(next % width - cell % width) > 1) continue;
+          const tile = tiles[Math.floor(next / width)][next % width];
+          if (tile === 'void' || tile === 'wall') continue;
+          routes[next] = cell;
+          queue.push(next);
+        }
+      }
+    }
+    const here = index(m.x, m.y);
+    const next = this.routes[here];
+    if (next < 0) return null;
+    const center = (cell: number) => ({ x: (cell % width + 0.5) * TILE_SIZE, y: (Math.floor(cell / width) + 0.5) * TILE_SIZE });
+    const target = center(next);
+    return this.clearPath(m.x, m.y, target.x, target.y, 8) ? target : center(here);
+  }
+
   private updateMonsters(dt: number, char: CharacterSave) {
     const mDmgScale =
       (9 + this.map.monsterLevel * 3.1 + Math.pow(this.map.monsterLevel, 1.52) * 0.42) *
       (this.map.mapModifiers?.monsterDmgMult ?? 1);
 
     for (const m of this.monsters) {
+      if (this.hp <= 0) break;
       if (m.hp <= 0) continue;
       if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
       if (m.shockTimer > 0) m.shockTimer = Math.max(0, m.shockTimer - dt);
       if (m.shieldActiveTimer > 0) m.shieldActiveTimer = Math.max(0, m.shieldActiveTimer - dt);
 
-      // DoTs (Bleed & Poison)
-      if (m.bleedTimer > 0) {
-        m.bleedTimer -= dt;
-        m.hp -= m.bleedDps * dt;
-        if (m.hp <= 0) {
-          this.handleMonsterDeath(m, char);
-          continue;
-        }
-      }
-      if (m.poisonTimer > 0) {
-        m.poisonTimer -= dt;
-        m.hp -= m.poisonDps * dt;
+      const dot = m.bleedDps * Math.min(dt, Math.max(0, m.bleedTimer)) +
+        m.poisonDps * Math.min(dt, Math.max(0, m.poisonTimer)) +
+        (m.burnDps ?? 0) * Math.min(dt, m.burnTime ?? 0);
+      m.bleedTimer = Math.max(0, m.bleedTimer - dt);
+      m.poisonTimer = Math.max(0, m.poisonTimer - dt);
+      m.burnTime = Math.max(0, (m.burnTime ?? 0) - dt);
+      if (!m.bleedTimer) m.bleedDps = 0;
+      if (!m.poisonTimer) m.poisonDps = 0;
+      if (!m.burnTime) m.burnDps = 0;
+      if (dot && !m.shieldActiveTimer && m.tier !== 'dummy') {
+        m.hp -= dot * (1 + this.stats.rawMap.incDot / 100);
         if (m.hp <= 0) {
           this.handleMonsterDeath(m, char);
           continue;
@@ -2092,13 +2332,14 @@ export class DungeonCombatRuntime {
 
       if (m.frozenTimer > 0) {
         m.frozenTimer -= dt;
-        if (!this.stats.freezeImmune || m.tier !== 'boss') continue;
+        continue;
       }
 
       const dx = this.playerX - m.x;
       const dy = this.playerY - m.y;
       const dist = Math.hypot(dx, dy);
       if (dist > 560) continue; // Hibernate off-screen distant rooms
+      const sight = this.clearPath(m.x, m.y, this.playerX, this.playerY);
 
       m.animTime += dt * (m.affixes.includes('fast') ? 12 : 8);
       m.facingLeft = dx < 0;
@@ -2111,19 +2352,20 @@ export class DungeonCombatRuntime {
         const beamLen = 145;
         const bx = m.x + Math.cos(m.arcaneAngle) * beamLen;
         const by = m.y + Math.sin(m.arcaneAngle) * beamLen;
-        if (pointToSegmentDist(this.playerX, this.playerY, m.x, m.y, bx, by) < 14) {
+        if (sight && (m.laserReady ?? 0) <= this.totalTime && pointToSegmentDist(this.playerX, this.playerY, m.x, m.y, bx, by) < 14) {
+          m.laserReady = this.totalTime + 0.25;
           this.damagePlayer(Math.round(mDmgScale * 0.45), 'chaos', char, m);
         }
       }
 
-      if (m.specialCd <= 0) {
-        m.specialCd = m.tier === 'boss' ? 3.4 : 4.8;
+      if (sight && m.specialCd <= 0) {
+        m.specialCd = m.tier === 'boss' ? (m.hp <= m.maxHp / 2 ? 2.6 : 3.4) : 4.8;
         if (m.affixes.includes('frozen') && dist < 290) {
           // Telegraphed delayed ice bomb at player's feet!
           this.zones.push({
             id: `zn_efrz_${this.seq++}`,
             fromPlayer: false,
-            kind: 'enemy_freeze_bomb',
+            kind: 'enemy_freeze_bomb', source: m,
             x: this.playerX,
             y: this.playerY,
             radius: 68,
@@ -2142,7 +2384,7 @@ export class DungeonCombatRuntime {
           this.zones.push({
             id: `zn_eplg_${this.seq++}`,
             fromPlayer: false,
-            kind: 'enemy_plague',
+            kind: 'enemy_plague', source: m,
             x: m.x,
             y: m.y,
             radius: 64,
@@ -2154,10 +2396,10 @@ export class DungeonCombatRuntime {
             color: '#5ce646'
           });
         }
-        if (m.affixes.includes('vortex') && dist < 260 && dist > 60) {
+        if (!this.stats.stunImmune && this.iframeTimer <= 0 && m.affixes.includes('vortex') && dist < 260 && dist > 60) {
           const pullX = this.playerX - (dx / dist) * 65;
           const pullY = this.playerY - (dy / dist) * 65;
-          if (this.isWalkable(pullX, pullY, 10)) {
+          if (this.clearPath(this.playerX, this.playerY, pullX, pullY, 10)) {
             this.playerX = pullX;
             this.playerY = pullY;
             this.addFloatingText(this.playerX, this.playerY - 28, '引力拉扯!', '#b678ff', 0.9);
@@ -2166,7 +2408,8 @@ export class DungeonCombatRuntime {
 
         // Boss Signature Multi-Phase Mechanics (Telegraphed Slam & Spiral Bullet Hell!)
         if (m.tier === 'boss' && !m.telegraph) {
-          const useSpiral = Math.random() < 0.5;
+          const useSpiral = m.hp <= m.maxHp / 2 ? m.lastSlam === true : Math.random() < 0.5;
+          m.lastSlam = !useSpiral;
           m.telegraph = {
             kind: useSpiral ? 'spiral' : 'slam',
             x: useSpiral ? m.x : this.playerX,
@@ -2188,7 +2431,7 @@ export class DungeonCombatRuntime {
             soundEngine.playHeavySlam();
             this.shakeMag = Math.max(this.shakeMag, 7);
             this.slashes.push({ x: tg.x, y: tg.y, angle: 0, radius: tg.radius, color: '#ff3b3b', life: 0.25, maxLife: 0.25, fullCircle: true });
-            if (Math.hypot(this.playerX - tg.x, this.playerY - tg.y) <= tg.radius) {
+            if (sight && this.clearPath(tg.x, tg.y, this.playerX, this.playerY) && Math.hypot(this.playerX - tg.x, this.playerY - tg.y) <= tg.radius) {
               this.damagePlayer(Math.round(mDmgScale * m.tpl.dmgMult * 1.45), m.tpl.element, char, m);
             }
           } else {
@@ -2198,9 +2441,9 @@ export class DungeonCombatRuntime {
               const ba = (b / bullets) * Math.PI * 2 + this.totalTime;
               this.projectiles.push({
                 id: `bprj_${this.seq++}`,
-                fromPlayer: false,
-                x: m.x,
-                y: m.y,
+                fromPlayer: false, source: m,
+                x: tg.x,
+                y: tg.y,
                 vx: Math.cos(ba) * 210,
                 vy: Math.sin(ba) * 210,
                 radius: 8,
@@ -2220,24 +2463,26 @@ export class DungeonCombatRuntime {
       }
 
       // Movement & Basic Attack
-      const spd = m.tpl.speed * (m.affixes.includes('fast') ? 1.42 : 1);
+      const spd = m.tpl.speed * (m.affixes.includes('fast') ? 1.42 : 1) * ((m.slowUntil ?? 0) > this.totalTime ? 0.55 : 1);
       const stopDist = m.tpl.role === 'ranged' || m.tpl.role === 'caster' ? 185 : m.tpl.radius + 18;
-      if (dist > stopDist) {
-        const nx = m.x + (dx / dist) * spd * dt;
-        const ny = m.y + (dy / dist) * spd * dt;
-        if (this.isWalkable(nx, m.y, 8)) m.x = nx;
-        if (this.isWalkable(m.x, ny, 8)) m.y = ny;
+      if (dist > stopDist || !sight) {
+        const waypoint = sight ? null : this.pathStep(m);
+        const vx = waypoint ? waypoint.x - m.x : dx;
+        const vy = waypoint ? waypoint.y - m.y : dy;
+        const factor = Math.min(1, spd * dt / Math.max(1, Math.hypot(vx, vy)));
+        if (this.isWalkable(m.x + vx * factor, m.y, 8)) m.x += vx * factor;
+        if (this.isWalkable(m.x, m.y + vy * factor, 8)) m.y += vy * factor;
       }
 
       m.attackCd -= dt;
-      if (m.attackCd <= 0) {
+      if (sight && m.attackCd <= 0) {
         if (m.tpl.role === 'ranged' || m.tpl.role === 'caster') {
           if (dist < 320) {
             m.attackCd = 1.65;
             const ang = Math.atan2(dy, dx);
             this.projectiles.push({
               id: `eprj_${this.seq++}`,
-              fromPlayer: false,
+              fromPlayer: false, source: m,
               x: m.x,
               y: m.y,
               vx: Math.cos(ang) * 235,
@@ -2264,55 +2509,68 @@ export class DungeonCombatRuntime {
     this.monsters = this.monsters.filter((m) => m.hp > 0 || m.tier === 'dummy');
   }
 
-  private updateProjectiles(dt: number, char: CharacterSave) {
-    for (const p of this.projectiles) {
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.life -= dt;
+  private projectileHit(p: ProjectileEntity, m: MonsterEntity, char: CharacterSave) {
+    const multiplier = this.stats.activeKeystones.has('point_blank')
+      ? Math.max(0.5, 1.5 - (p.travelled ?? 0) / 440) : 1;
+    this.applyDamageToMonster(m, Math.round(p.damage * multiplier), p.isCrit, p.element, char, false, p.rune);
+  }
 
-      if (!this.isWalkable(p.x, p.y, 3)) {
+  private updateProjectiles(dt: number, char: CharacterSave) {
+    for (const p of this.projectiles.slice()) {
+      const count = Math.max(1, Math.ceil(Math.hypot(p.vx, p.vy) * dt / 5));
+      for (let i = 0; i < count && p.life > 0; i++) this.stepProjectile(p, Math.min(p.life, dt / count), char);
+    }
+    this.projectiles = this.projectiles.filter(p => p.life > 0);
+  }
+
+  private stepProjectile(p: ProjectileEntity, dt: number, char: CharacterSave) {
+      const nx = p.x + p.vx * dt, ny = p.y + p.vy * dt;
+      p.life -= dt;
+      if (!this.isWalkable(nx, ny, 3)) {
         if (p.fromPlayer && p.aoeOnHit > 0) {
           this.slashes.push({ x: p.x, y: p.y, angle: 0, radius: p.aoeOnHit, color: p.color, life: 0.2, maxLife: 0.2, fullCircle: true });
           for (const m of this.monsters) {
-            if (m.hp > 0 && Math.hypot(m.x - p.x, m.y - p.y) <= p.aoeOnHit + m.tpl.radius) {
-              this.applyDamageToMonster(m, p.damage, p.isCrit, p.element, char);
+            if (this.clearPath(p.x, p.y, m.x, m.y) && m.hp > 0 && Math.hypot(m.x - p.x, m.y - p.y) <= p.aoeOnHit + m.tpl.radius) {
+              this.projectileHit(p, m, char);
             }
           }
         }
-        this.smashPropsNear(p.x, p.y, 24, char);
+        if (p.fromPlayer) this.smashPropsNear(p.x, p.y, 24, char);
         p.life = 0;
-        continue;
+        return;
       }
-
+      p.x = nx;
+      p.y = ny;
+      p.travelled = (p.travelled ?? 0) + Math.hypot(p.vx, p.vy) * dt;
       if (p.fromPlayer) {
         this.smashPropsNear(p.x, p.y, p.radius + 10, char);
         for (const m of this.monsters) {
           if (m.hp <= 0 || p.hitIds.has(m.id)) continue;
-          if (Math.hypot(m.x - p.x, m.y - p.y) <= p.radius + m.tpl.radius) {
+          if (Math.hypot(m.x - p.x, m.y - p.y) <= p.radius + m.tpl.radius && this.clearPath(p.x, p.y, m.x, m.y)) {
             p.hitIds.add(m.id);
             if (p.aoeOnHit > 0) {
               this.slashes.push({ x: p.x, y: p.y, angle: 0, radius: p.aoeOnHit, color: p.color, life: 0.22, maxLife: 0.22, fullCircle: true });
               this.spawnParticles(p.x, p.y, p.color, 14, 130);
               for (const near of this.monsters) {
-                if (near.hp > 0 && Math.hypot(near.x - p.x, near.y - p.y) <= p.aoeOnHit + near.tpl.radius) {
-                  this.applyDamageToMonster(near, p.damage, p.isCrit, p.element, char);
+                if (near.hp > 0 && Math.hypot(near.x - p.x, near.y - p.y) <= p.aoeOnHit + near.tpl.radius && this.clearPath(p.x, p.y, near.x, near.y)) {
+                  this.projectileHit(p, near, char);
                 }
               }
             } else {
-              this.applyDamageToMonster(m, p.damage, p.isCrit, p.element, char);
+              this.projectileHit(p, m, char);
             }
 
             if (p.chainLeft > 0) {
               p.chainLeft--;
               const nextTarget = this.monsters.find(
-                (cand) => cand.hp > 0 && !p.hitIds.has(cand.id) && Math.hypot(cand.x - p.x, cand.y - p.y) < 220
+                (cand) => cand.hp > 0 && !p.hitIds.has(cand.id) && Math.hypot(cand.x - p.x, cand.y - p.y) < 220 && this.clearPath(p.x, p.y, cand.x, cand.y)
               );
               if (nextTarget) {
                 const spd = Math.hypot(p.vx, p.vy);
                 const cAng = Math.atan2(nextTarget.y - p.y, nextTarget.x - p.x);
                 p.vx = Math.cos(cAng) * spd;
                 p.vy = Math.sin(cAng) * spd;
-                continue;
+                return;
               }
             }
 
@@ -2325,55 +2583,68 @@ export class DungeonCombatRuntime {
           }
         }
       } else {
-        if (Math.hypot(this.playerX - p.x, this.playerY - p.y) <= p.radius + 13) {
-          this.damagePlayer(p.damage, p.element, char);
+        if (Math.hypot(this.playerX - p.x, this.playerY - p.y) <= p.radius + 13 && this.clearPath(p.x, p.y, this.playerX, this.playerY)) {
+          if (this.reflectShield && this.buffs.manashield > 0) {
+            p.fromPlayer = true;
+            p.vx *= -1; p.vy *= -1;
+            p.damage = Math.round(p.damage * 1.6);
+            p.travelled = 0;
+            return;
+          }
+          this.damagePlayer(p.damage, p.element, char, p.source);
           p.life = 0;
         }
       }
-    }
-    this.projectiles = this.projectiles.filter((p) => p.life > 0);
+
   }
 
   private updateZones(dt: number, char: CharacterSave) {
     for (const z of this.zones) {
+      z.tickAccum += Math.min(z.timer, dt);
       z.timer -= dt;
-      z.tickAccum += dt;
 
       if (z.kind === 'enemy_freeze_bomb' || z.kind === 'enemy_molten_bomb') {
         if (z.timer <= 0) {
           soundEngine.playHeavySlam();
           this.slashes.push({ x: z.x, y: z.y, angle: 0, radius: z.radius, color: z.color, life: 0.25, maxLife: 0.25, fullCircle: true });
           this.spawnParticles(z.x, z.y, z.color, 18, 150);
-          if (Math.hypot(this.playerX - z.x, this.playerY - z.y) <= z.radius) {
-            this.damagePlayer(z.dps, z.element, char);
+          if (this.clearPath(z.x, z.y, this.playerX, this.playerY) && Math.hypot(this.playerX - z.x, this.playerY - z.y) <= z.radius) {
+            this.damagePlayer(z.dps, z.element, char, z.source);
+            if (z.kind === 'enemy_freeze_bomb' && !this.stats.freezeImmune && this.iframeTimer <= 0) {
+              this.frozenFor = 0.65;
+            }
           }
         }
         continue;
       }
 
       if (z.kind === 'totem') {
-        if (z.tickAccum >= 0.65) {
-          z.tickAccum = 0;
-          const target = this.monsters.find((m) => m.hp > 0 && Math.hypot(m.x - z.x, m.y - z.y) <= z.radius);
+        const interval = z.rune === 'ar_hy_r2' ? 0.45 : 0.65;
+        if (z.tickAccum >= interval) {
+          z.tickAccum -= interval;
+          const target = this.monsters.find(m => m.hp > 0 && Math.hypot(m.x - z.x, m.y - z.y) <= z.radius &&
+            this.clearPath(z.x, z.y, m.x, m.y));
+
           if (target) {
             const shots = z.pullStrength ?? 1;
             const baseAng = Math.atan2(target.y - z.y, target.x - z.x);
             for (let s = 0; s < shots; s++) {
               const a = baseAng + (s - (shots - 1) / 2) * 0.14;
+              const roll = this.rollPlayerDamage(z.element, z.ratio ?? 1, z.rune === 'sr_tr_r1', false, true);
               this.projectiles.push({
                 id: `tprj_${this.seq++}`,
                 fromPlayer: true,
                 x: z.x,
-                y: z.y - 10,
+                y: z.y, rune: z.rune,
                 vx: Math.cos(a) * 430,
                 vy: Math.sin(a) * 430,
                 radius: 7,
                 element: z.element,
-                damage: z.dps,
-                isCrit: Math.random() < this.stats.critChance,
+                damage: roll.dmg,
+                isCrit: roll.isCrit,
                 pierceLeft: 1,
                 chainLeft: 0,
-                aoeOnHit: 0,
+                aoeOnHit: z.rune === 'sr_tr_r1' ? 45 : 0,
                 life: 1.1,
                 color: z.color,
                 hitIds: new Set()
@@ -2388,7 +2659,7 @@ export class DungeonCombatRuntime {
         for (const m of this.monsters) {
           if (m.hp <= 0 || m.tier === 'dummy') continue;
           const d = Math.hypot(m.x - z.x, m.y - z.y);
-          if (d < z.radius && d > 12) {
+          if (d < z.radius && d > 12 && this.clearPath(m.x, m.y, z.x, z.y)) {
             const pull = ((z.pullStrength ?? 130) * dt) / (m.tier === 'boss' ? 3 : 1);
             const nx = m.x + ((z.x - m.x) / d) * pull;
             const ny = m.y + ((z.y - m.y) / d) * pull;
@@ -2400,23 +2671,27 @@ export class DungeonCombatRuntime {
         }
       }
 
-      if (z.tickAccum >= 0.45) {
+      if (z.tickAccum >= 0.45 - 1e-9 || z.timer <= 1e-9) {
+        const tick = z.tickAccum;
         z.tickAccum = 0;
+
         if (z.fromPlayer) {
           for (const m of this.monsters) {
-            if (m.hp > 0 && Math.hypot(m.x - z.x, m.y - z.y) <= z.radius + m.tpl.radius) {
+            if (m.hp > 0 && Math.hypot(m.x - z.x, m.y - z.y) <= z.radius + m.tpl.radius && this.clearPath(z.x, z.y, m.x, m.y)) {
               if (z.element === 'cold' && m.tier !== 'boss' && Math.random() < 0.35) m.frozenTimer = 1.1;
-              this.applyDamageToMonster(m, Math.round(z.dps * 0.45), Math.random() < this.stats.critChance, z.element, char, true);
+              if (z.rune === 'ar_bz_r3') m.slowUntil = this.totalTime + 1.5;
+              this.applyDamageToMonster(m, Math.round(z.dps * tick * (1 + this.stats.rawMap.incDot / 100)),
+                z.isCrit ?? false, z.element, char, true, z.rune);
             }
           }
         } else {
-          if (Math.hypot(this.playerX - z.x, this.playerY - z.y) <= z.radius) {
-            this.damagePlayer(Math.round(z.dps * 0.45), z.element, char);
+          if (this.clearPath(z.x, z.y, this.playerX, this.playerY) && Math.hypot(this.playerX - z.x, this.playerY - z.y) <= z.radius) {
+            this.damagePlayer(Math.round(z.dps * tick), z.element, char);
           }
         }
       }
     }
-    this.zones = this.zones.filter((z) => z.timer > 0);
+    this.zones = this.zones.filter((z) => z.timer > 1e-9);
   }
 
   private updateFacingFromAngle(ang: number) {
@@ -2457,7 +2732,7 @@ export class DungeonCombatRuntime {
       if (p.broken || p.opened || p.kind === 'vase' || p.kind === 'crate') continue;
       if (p.kind === 'cursed_chest' && p.curseTimer !== undefined) continue;
       const d = Math.hypot(p.x - this.playerX, p.y - this.playerY);
-      if (d < bestD) {
+      if (d < bestD && this.clearPath(this.playerX, this.playerY, p.x, p.y)) {
         bestD = d;
         best = p;
       }
@@ -2466,16 +2741,8 @@ export class DungeonCombatRuntime {
   }
 
   public getHudSnapshot(char: CharacterSave, canvasW: number, canvasH: number): HudSnapshot {
-    const worldMouseX = this.cameraX - canvasW / 2 + this.mouseScreenX;
-    const worldMouseY = this.cameraY - canvasH / 2 + this.mouseScreenY;
-
-    let hoveredLoot: GroundLoot | null = null;
-    for (const l of this.groundLoots) {
-      if ((l.kind === 'equip' || l.kind === 'socketable') && Math.hypot(l.x - worldMouseX, l.y - worldMouseY) < 34) {
-        hoveredLoot = l;
-        break;
-      }
-    }
+    const { x, y } = this.screenToWorld(canvasW, canvasH);
+    const hoveredLoot = this.lootAt(x, y) ?? null;
 
     const activeBoss = this.monsters.find((m) => m.tier === 'boss' && m.hp > 0 && Math.hypot(m.x - this.playerX, m.y - this.playerY) < 520);
     const bossBar = activeBoss
@@ -2502,6 +2769,9 @@ export class DungeonCombatRuntime {
     if (this.buffs.frenzy > 0) activeBuffs.push({ name: '狂战神龛', color: '#ff9436', remain: Math.ceil(this.buffs.frenzy) });
     if (this.buffs.fortune > 0) activeBuffs.push({ name: '寻宝神龛', color: '#ffe066', remain: Math.ceil(this.buffs.fortune) });
     if (this.buffs.warcry > 0) activeBuffs.push({ name: '战吼增益', color: '#ff5252', remain: Math.ceil(this.buffs.warcry) });
+    if (this.buffs.bloodrage > 0) activeBuffs.push({ name: '血誓狂暴', color: '#ff6060', remain: Math.ceil(this.buffs.bloodrage) });
+    if (this.buffs.imbue > 0) activeBuffs.push({ name: '元素灌注', color: ELEMENT_COLORS[this.imbuedElement], remain: Math.ceil(this.buffs.imbue) });
+    if (this.frozenFor > 0) activeBuffs.push({ name: '冰冻', color: '#89dcff', remain: Math.ceil(this.frozenFor) });
     if (this.buffs.manashield > 0) activeBuffs.push({ name: '奥术棱镜', color: '#5ec8ff', remain: Math.ceil(this.buffs.manashield) });
     if (this.buffs.windwalk > 0) activeBuffs.push({ name: '疾风步', color: '#5dff9e', remain: Math.ceil(this.buffs.windwalk) });
     if (this.buffs.ult > 0) activeBuffs.push({ name: '终极化身', color: '#ffd700', remain: Math.ceil(this.buffs.ult) });
@@ -2547,6 +2817,7 @@ export class DungeonCombatRuntime {
     const shakeY = this.shakeMag > 0 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
     const viewLeft = Math.floor(this.cameraX - width / 2 + shakeX);
     const viewTop = Math.floor(this.cameraY - height / 2 + shakeY);
+    this.renderedView = { left: viewLeft, top: viewTop, width, height };
 
     ctx.save();
     ctx.translate(-viewLeft, -viewTop);
@@ -2697,7 +2968,6 @@ export class DungeonCombatRuntime {
 
     // Player Hero + 360° Rotated Held Weapon + Shield/Ult Halo
     this.renderPlayer(ctx, char);
-
     // Fiery/Arcane Crescent Slash Arcs, Lightning Bolts, Projectiles & Particles
     this.renderCombatVfx(ctx);
 
@@ -2924,6 +3194,7 @@ export class DungeonCombatRuntime {
 
       // Draw animated monster sheet OR 32x32 DCSS sprite
       const scale = m.affixes.includes('juggernaut') ? 1.25 : 1;
+      const size = (m.tier === 'boss' ? 68 : 44) * scale;
       ctx.save();
       ctx.translate(m.x, m.y);
       if (m.facingLeft) ctx.scale(-1, 1);
@@ -2935,14 +3206,14 @@ export class DungeonCombatRuntime {
           const animsMap = animDef.anims as Record<string, { w: number; h: number; x: number; y: number; cols: number }>;
           const anim = animsMap.run ?? animsMap.idle;
           const col = Math.floor(m.animTime) % anim.cols;
-          const dw = anim.w * 1.9 * scale;
-          const dh = anim.h * 1.9 * scale;
+          const dh = size;
+          const dw = dh * anim.w / anim.h;
           ctx.drawImage(img, anim.x + col * anim.w, anim.y, anim.w, anim.h, -dw / 2, -dh * 0.72, dw, dh);
         }
       } else if (m.tpl.staticKey) {
         const img = assetCache.get(ASSET_MANIFEST.staticMonsters[m.tpl.staticKey]);
         if (img) {
-          const sz = (m.tier === 'boss' ? 68 : 44) * scale;
+          const sz = size;
           const bob = m.tier === 'dummy' ? 0 : Math.sin(m.animTime) * 2.5;
           ctx.drawImage(img, -sz / 2, -sz * 0.68 + bob, sz, sz);
         }
@@ -3205,14 +3476,16 @@ export class DungeonCombatRuntime {
 
   private renderWorldLabelsAndDamageNumbers(ctx: CanvasRenderingContext2D) {
     ctx.textAlign = 'center';
+    this.labels.length = 0;
 
     // Town NPC & Shrine labels when visible
     for (const p of this.map.props) {
       if (!p.label || p.broken || p.opened) continue;
       const d = Math.hypot(p.x - this.playerX, p.y - this.playerY);
-      if (this.map.isTown || d < 180) {
+      if (this.map.isTown || (d < 180 && this.map.visibility[Math.floor(p.y / TILE_SIZE)]?.[Math.floor(p.x / TILE_SIZE)] === 2)) {
         ctx.font = '700 12px "Noto Serif SC", serif';
         const w = ctx.measureText(p.label).width + 16;
+        this.labels.push({ id: p.id, left: p.x - w / 2, top: p.y - 44, width: w, height: 20, loot: false });
         ctx.fillStyle = 'rgba(10, 8, 14, 0.82)';
         ctx.fillRect(p.x - w / 2, p.y - 44, w, 20);
         ctx.strokeStyle = 'rgba(212, 175, 105, 0.55)';
@@ -3240,6 +3513,7 @@ export class DungeonCombatRuntime {
     for (const l of this.groundLoots) {
       if (l.kind !== 'equip' && l.kind !== 'socketable' && l.kind !== 'apostle_key') continue;
       if (Math.hypot(l.x - this.playerX, l.y - this.playerY) > 360) continue;
+      if (!this.map.isTown && this.map.visibility[Math.floor(l.y / TILE_SIZE)]?.[Math.floor(l.x / TILE_SIZE)] !== 2) continue;
 
       let label = '';
       let fg = '#e6e1d8';
@@ -3271,7 +3545,10 @@ export class DungeonCombatRuntime {
 
       ctx.font = '700 11px "Noto Serif SC", serif';
       const tw = ctx.measureText(label).width + 14;
-      const ly = l.y - 34;
+      let ly = l.y - 34;
+      for (let i = 0; i < 8 && this.labels.some(b =>
+        Math.abs(b.top - ly) < 20 && l.x - tw / 2 < b.left + b.width && l.x + tw / 2 > b.left); i++) ly -= 20;
+      this.labels.push({ id: l.id, left: l.x - tw / 2, top: ly, width: tw, height: 18, loot: true });
       ctx.fillStyle = 'rgba(9, 8, 13, 0.88)';
       ctx.fillRect(l.x - tw / 2, ly, tw, 18);
       ctx.strokeStyle = border;

@@ -34,6 +34,7 @@ interface Props {
 }
 
 export const ItemTooltip: React.FC<Props> = ({ item, char, difficulty, isEquipped, onToggleLockAffix }) => {
+  if (item.corrupted || item.rarity === 'runeword') onToggleLockAffix = undefined;
   const rMeta = RARITY_LABELS[item.rarity];
   const temperMult = 1 + item.temperLevel * 0.07;
   const delta = !isEquipped && !item.isMapStone ? compareEquipDelta(char, difficulty, item) : null;
@@ -119,7 +120,7 @@ export const ItemTooltip: React.FC<Props> = ({ item, char, difficulty, isEquippe
         <div style={{ borderTop: '1px solid #29242e', paddingTop: 5, marginTop: 4 }}>
           <div style={{ fontSize: '0.74rem', color: '#d6c39c', marginBottom: 3 }}>
             镶嵌凹槽 ({item.sockets.filter(Boolean).length}/{item.maxSockets} 孔)
-            {item.rarity === 'common' && item.maxSockets >= 2 ? ' · ★可用于合成符文之语' : ''}:
+            {item.rarity === 'common' && item.maxSockets >= 2 ? ' · ★可用于合成符文之语' : ''}{item.corrupted ? ' · 腐化后填孔不可拆卸' : ''}:
           </div>
           {item.sockets.map((s, idx) => (
             <div key={idx} style={{ fontSize: '0.75rem', color: s ? '#ffb85c' : '#6e6673', paddingLeft: 6 }}>
@@ -162,13 +163,13 @@ export const ItemTooltip: React.FC<Props> = ({ item, char, difficulty, isEquippe
         <div style={{ borderTop: '1px solid #302a36', paddingTop: 6, marginTop: 7, fontSize: '0.77rem' }}>
           <div style={{ color: 'var(--text-muted)', marginBottom: 2 }}>与当前穿戴部位对比：</div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>综合秒伤 (DPS):</span>
+            <span>基准秒伤 (DPS):</span>
             <span className={delta.dpsDiff >= 0 ? 'stat-pos' : 'stat-neg'}>
               {delta.dpsDiff >= 0 ? `+${delta.dpsDiff}` : delta.dpsDiff}
             </span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span>有效生命 (EHP):</span>
+            <span>物理有效生命 (EHP):</span>
             <span className={delta.ehpDiff >= 0 ? 'stat-pos' : 'stat-neg'}>
               {delta.ehpDiff >= 0 ? `+${delta.ehpDiff}` : delta.ehpDiff}
             </span>

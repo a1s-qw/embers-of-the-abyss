@@ -17,6 +17,7 @@ import { CraftingAndTownModal } from './components/CraftingAndTownModal';
 import { InventoryModal } from './components/InventoryModal';
 import { ItemTooltip } from './components/ItemTooltip';
 import { SkillsAndTreeModal } from './components/SkillsAndTreeModal';
+import { hasEnigma } from './engine/statsCalc';
 
 type ActiveModal =
   | null
@@ -40,14 +41,22 @@ export const App: React.FC = () => {
   const [modal, setModal] = useState<ActiveModal>(null);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [currentDiff, setCurrentDiff] = useState<DifficultyId>('normal');
+  const [showTownMap, setShowTownMap] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const runtimeRef = useRef<DungeonCombatRuntime | null>(null);
   const accountRef = useRef<AccountSaveState>(account);
   const modalRef = useRef<ActiveModal>(modal);
-
-  accountRef.current = account;
+  const [saveFailed, setSaveFailed] = useState(false);
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  const resetInput = () => {
+    const rt = runtimeRef.current;
+    if (!rt) return;
+    rt.keysDown.clear();
+    rt.mouseLeftDown = rt.mouseRightDown = false;
+  };
+  useEffect(() => { if (modal) resetInput(); }, [modal]);
   modalRef.current = modal;
 
   const activeChar: CharacterSave =
@@ -60,23 +69,29 @@ export const App: React.FC = () => {
   useEffect(() => {
     soundEngine.sfxEnabled = account.soundEnabled;
     soundEngine.setMusic(account.musicEnabled);
-    saveAccountState(account);
+    setSaveFailed(!saveAccountState(account));
     if (runtimeRef.current) {
       const ch = account.characters.find((c) => c.id === account.activeCharId) ?? account.characters[0];
       runtimeRef.current.refreshStats(ch);
+      if (ch.dead) {
+        resetInput();
+        setModal(null);
+        setScreen('title');
+      }
     }
   }, [account]);
 
   const mutateAccount = (mutator: (prev: AccountSaveState) => AccountSaveState) => {
-    setAccount((prev) => {
-      const next = mutator(prev);
-      saveAccountState(next);
-      return next;
-    });
+    // Resolve pickups synchronously. React may defer or replay functional updaters.
+    const next = mutator(accountRef.current);
+    accountRef.current = next;
+    setAccount(next);
   };
 
   const loadMapIntoRuntime = (map: DungeonMap, charSnap: CharacterSave) => {
     setCurrentDiff(map.difficulty);
+    setHud(null);
+    setShowTownMap(false);
     runtimeRef.current = new DungeonCombatRuntime(map, charSnap, {
       onMutateAccount: mutateAccount,
       onOpenNpcPanel: (panel) => setModal({ type: 'town', tab: panel }),
@@ -113,7 +128,7 @@ export const App: React.FC = () => {
                 c.id === curChar.id
                   ? {
                       ...c,
-                      highestDifficulty: 'nightmare',
+                      highestDifficulty: c.highestDifficulty === 'hell' ? 'hell' : 'nightmare',
                       unlockedFloorByDiff: { ...c.unlockedFloorByDiff, nightmare: Math.max(1, c.unlockedFloorByDiff.nightmare) }
                     }
                   : c
@@ -161,6 +176,7 @@ export const App: React.FC = () => {
     if (screen !== 'play') return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'Escape') {
         setModal((m) => (m ? null : m));
         return;
@@ -193,7 +209,7 @@ export const App: React.FC = () => {
 
       const curAcc = accountRef.current;
       const curChar = curAcc.characters.find((c) => c.id === curAcc.activeCharId) ?? curAcc.characters[0];
-
+      if (curChar.dead) return;
       if (e.code === 'Space') {
         e.preventDefault();
         rt.triggerDash();
@@ -202,14 +218,13 @@ export const App: React.FC = () => {
       } else if (e.code === 'Digit5' || e.code === 'KeyR') {
         rt.useFlask('mp');
       } else if (e.code === 'KeyE') {
-        rt.interactNearestProp(curChar);
+        if (!rt.interactNearestProp(curChar)) rt.pickupNearest();
       } else if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(e.code)) {
         const slotIdx = Number(e.code.replace('Digit', '')) + 1; // Digit1 -> slot 2, Digit4 -> slot 5
         const cvs = canvasRef.current;
         if (cvs) {
-          const wx = rt.cameraX - cvs.width / 2 + rt.mouseScreenX;
-          const wy = rt.cameraY - cvs.height / 2 + rt.mouseScreenY;
-          rt.castSkillSlot(slotIdx, curChar, wx, wy);
+          const { x, y } = rt.screenToWorld(cvs.clientWidth, cvs.clientHeight);
+          rt.castSkillSlot(slotIdx, curChar, x, y);
         }
       }
     };
@@ -220,6 +235,14 @@ export const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    const releaseMouse = (e: MouseEvent) => {
+      const rt = runtimeRef.current;
+      if (!rt) return;
+      if (e.button === 0) rt.mouseLeftDown = false;
+      if (e.button === 2) rt.mouseRightDown = false;
+    };
+    window.addEventListener('mouseup', releaseMouse);
+    window.addEventListener('blur', resetInput);
 
     let animId = 0;
     let lastTs = performance.now();
@@ -235,26 +258,31 @@ export const App: React.FC = () => {
       const curChar = curAcc.characters.find((c) => c.id === curAcc.activeCharId) ?? curAcc.characters[0];
 
       if (cvs && rt) {
-        if (cvs.width !== cvs.clientWidth || cvs.height !== cvs.clientHeight) {
-          cvs.width = cvs.clientWidth;
-          cvs.height = cvs.clientHeight;
+        const width = cvs.clientWidth, height = cvs.clientHeight;
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = Math.round(width * dpr), h = Math.round(height * dpr);
+        if (cvs.width !== w || cvs.height !== h) {
+          cvs.width = w;
+          cvs.height = h;
+          if (pointer.current) positionMouse(rt, cvs, pointer.current.x, pointer.current.y);
         }
-        if (!modalRef.current) {
-          rt.update(dt, curChar, cvs.width, cvs.height);
+        if (!modalRef.current && !document.hidden && !curChar.dead) {
+          rt.update(dt, curChar, width, height);
         }
         const ctx = cvs.getContext('2d');
-        if (ctx) {
-          rt.render(ctx, cvs.width, cvs.height, curChar);
+        if (ctx && width && height) {
+          ctx.setTransform(w / width, 0, 0, h / height, 0, 0);
+          rt.render(ctx, width, height, curChar);
         }
 
         hudTick += dt;
         if (hudTick >= 0.08) {
           hudTick = 0;
-          setHud(rt.getHudSnapshot(curChar, cvs.width, cvs.height));
+          setHud(rt.getHudSnapshot(curChar, width, height));
           drawMinimap(minimapRef.current, rt);
         }
 
-        playSecAccum += dt;
+        if (!modalRef.current && !document.hidden) playSecAccum += Math.min(dt, 0.25);
         if (playSecAccum >= 10) {
           playSecAccum = 0;
           mutateAccount((prev) => ({
@@ -273,44 +301,31 @@ export const App: React.FC = () => {
       cancelAnimationFrame(animId);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('mouseup', releaseMouse);
+      window.removeEventListener('blur', resetInput);
+      resetInput();
     };
   }, [screen]);
+
+  const positionMouse = (rt: DungeonCombatRuntime, cvs: HTMLCanvasElement, x: number, y: number) => {
+    pointer.current = { x, y };
+    const rect = cvs.getBoundingClientRect();
+    rt.mouseScreenX = (x - rect.left) * cvs.clientWidth / Math.max(1, rect.width);
+    rt.mouseScreenY = (y - rect.top) * cvs.clientHeight / Math.max(1, rect.height);
+  };
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     soundEngine.unlock();
     const rt = runtimeRef.current;
     const cvs = canvasRef.current;
-    if (!rt || !cvs || modal) return;
-
-    const rect = cvs.getBoundingClientRect();
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    rt.mouseScreenX = sx;
-    rt.mouseScreenY = sy;
-
-    const wx = rt.cameraX - cvs.width / 2 + sx;
-    const wy = rt.cameraY - cvs.height / 2 + sy;
-
-    if (e.button === 0) {
-      // Check if clicking directly on a ground loot nameplate/item OR an interactive NPC/Portal/Chest!
-      for (const l of rt.groundLoots) {
-        if (Math.hypot(l.x - wx, l.y - wy) < 36 || (Math.abs(l.x - wx) < 58 && Math.abs(l.y - 26 - wy) < 16)) {
-          if (Math.hypot(l.x - rt.playerX, l.y - rt.playerY) < 145) {
-            if (rt.pickupLoot(l.id)) return;
-          }
-        }
-      }
-      for (const p of rt.map.props) {
-        if (!p.broken && !p.opened && p.kind !== 'vase' && p.kind !== 'crate') {
-          if (Math.hypot(p.x - wx, p.y - wy) < 38 && Math.hypot(p.x - rt.playerX, p.y - rt.playerY) < 120) {
-            if (rt.interactNearestProp(activeChar)) return;
-          }
-        }
-      }
-      rt.mouseLeftDown = true;
-    } else if (e.button === 2) {
-      rt.mouseRightDown = true;
-    }
+    if (!rt || !cvs || modal || activeChar.dead || e.button === 1) return;
+    positionMouse(rt, cvs, e.clientX, e.clientY);
+    const { x, y } = rt.screenToWorld(cvs.clientWidth, cvs.clientHeight);
+    if (e.button === 0 && !e.shiftKey && rt.clickTarget(activeChar, x, y)) return;
+    if (e.button === 0) rt.mouseLeftDown = true;
+    else if (e.button === 2) rt.mouseRightDown = true;
+    else return;
+    rt.castSkillSlot(e.button === 0 ? 0 : 1, activeChar, x, y);
   };
 
   // ==================== RENDER TITLE & CHARACTER CREATION SCREEN ====================
@@ -360,9 +375,10 @@ export const App: React.FC = () => {
                           style={{ padding: '4px 8px', fontSize: '0.72rem' }}
                           onClick={(e) => {
                             e.stopPropagation();
+                        if (!window.confirm('永久删除角色「' + c.name + '」及其随身装备？')) return;
                             mutateAccount((prev) => {
                               const rem = prev.characters.filter((x) => x.id !== c.id);
-                              return { ...prev, characters: rem, activeCharId: rem[0].id };
+                              return { ...prev, characters: rem, activeCharId: prev.activeCharId === c.id ? rem[0].id : prev.activeCharId };
                             });
                           }}
                         >
@@ -403,11 +419,15 @@ export const App: React.FC = () => {
                   <button
                     className="rpg-btn"
                     style={{ whiteSpace: 'nowrap' }}
-                    onClick={() => {
+                    onClick={async () => {
                       const code = exportSaveCode(account);
                       setSaveCodeBox(code);
-                      navigator.clipboard?.writeText(code).catch(() => {});
+                    try {
+                      await navigator.clipboard.writeText(code);
                       setSaveFeedback('存档码已生成并复制至剪贴板！');
+                    } catch {
+                      setSaveFeedback('存档码已生成，请手动复制文本框内容。');
+                    }
                     }}
                   >
                     导出存档
@@ -417,12 +437,11 @@ export const App: React.FC = () => {
                     style={{ whiteSpace: 'nowrap' }}
                     onClick={() => {
                       const imported = importSaveCode(saveCodeBox);
-                      if (imported) {
-                        setAccount(imported);
-                        saveAccountState(imported);
+                      if (imported && window.confirm('导入会替换当前所有角色及仓库。确认已备份并继续？')) {
+                      mutateAccount(() => imported);
                         setSaveFeedback('存档导入成功！');
                       } else {
-                        setSaveFeedback('存档码格式无效！');
+                        setSaveFeedback(imported ? '已取消导入' : '存档码格式无效！');
                       }
                     }}
                   >
@@ -430,6 +449,7 @@ export const App: React.FC = () => {
                   </button>
                 </div>
                 {saveFeedback && <div style={{ fontSize: '0.75rem', color: '#6be88f' }}>{saveFeedback}</div>}
+              {saveFailed && <div role="alert">本地存档写入失败，请导出存档备份。</div>}
               </div>
             </section>
 
@@ -488,7 +508,7 @@ export const App: React.FC = () => {
               </button>
 
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.55, marginTop: 'auto' }}>
-                操作指南：<code>WASD</code> 走位 ｜ <code>鼠标左/右键</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
+                操作指南：<code>WASD</code> 走位 ｜ <code>鼠标左/右键</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
               </div>
             </section>
           </div>
@@ -508,24 +528,18 @@ export const App: React.FC = () => {
         ref={canvasRef}
         className="game-canvas"
         onMouseDown={handleCanvasMouseDown}
-        onMouseUp={(e) => {
-          const rt = runtimeRef.current;
-          if (!rt) return;
-          if (e.button === 0) rt.mouseLeftDown = false;
-          if (e.button === 2) rt.mouseRightDown = false;
-        }}
+
         onMouseMove={(e) => {
           const rt = runtimeRef.current;
           const cvs = canvasRef.current;
           if (!rt || !cvs) return;
-          const rect = cvs.getBoundingClientRect();
-          rt.mouseScreenX = e.clientX - rect.left;
-          rt.mouseScreenY = e.clientY - rect.top;
+          positionMouse(rt, cvs, e.clientX, e.clientY);
         }}
       />
 
       {/* TOP-LEFT HERO PORTRAIT, ALERTS & TOWN DPS DUMMY METER */}
       <div className="hud-top-left">
+        {saveFailed && <div role="alert">本地存档写入失败，请导出备份</div>}
         <div className="hero-badge">
           <div className="hero-level-pill">Lv.{activeChar.level}</div>
           <div>
@@ -585,7 +599,7 @@ export const App: React.FC = () => {
           <div className="dummy-meter">
             <div style={{ color: 'var(--gold-bright)', fontWeight: 700 }}>🎯 试炼木桩实时统计</div>
             <div>实时秒伤 (DPS): <strong style={{ color: '#52f285' }}>{hud.dummyDps.currentDps.toLocaleString()}</strong></div>
-            <div>最高单次暴击: <strong style={{ color: '#ffd859' }}>{hud.dummyDps.maxHit.toLocaleString()}</strong></div>
+            <div>最高单次伤害: <strong style={{ color: '#ffd859' }}>{hud.dummyDps.maxHit.toLocaleString()}</strong></div>
             <div>累计总伤害: {hud.dummyDps.totalDmg.toLocaleString()}</div>
           </div>
         )}
@@ -634,13 +648,18 @@ export const App: React.FC = () => {
       </div>
 
       {/* TOP-RIGHT FOG-OF-WAR MINIMAP & QUICK ACTION BUTTONS */}
-      <div className="hud-top-right">
-        <div className="minimap-box">
+      <div className={runtimeRef.current?.map.isTown ? 'hud-top-right in-town' : 'hud-top-right'}>
+        <div className={showTownMap ? 'minimap-box expanded' : 'minimap-box'}>
           <canvas ref={minimapRef} width={172} height={124} style={{ display: 'block' }} />
           <div className="minimap-label">{runtimeRef.current?.map.title}</div>
         </div>
 
         <div className="quick-menu-bar">
+          {runtimeRef.current?.map.isTown && (
+            <button className="menu-btn compact-map" aria-expanded={showTownMap} onClick={() => setShowTownMap(v => !v)}>
+              {showTownMap ? '收起地图' : '小地图'}
+            </button>
+          )}
           <button className="menu-btn" onClick={() => setModal({ type: 'inventory' })}>
             背包 [I]
           </button>
@@ -687,9 +706,8 @@ export const App: React.FC = () => {
 
       {/* HOVERED GROUND LOOT COMPARISON POPUP */}
       {hud?.hoveredLoot?.equip && !modal && (
-        <div style={{ position: 'absolute', bottom: 136, right: 20, width: 320, pointerEvents: 'none', zIndex: 20 }}>
-          <ItemTooltip item={hud.hoveredLoot.equip} char={activeChar} difficulty={currentDiff} />
-        </div>
+        <FloatingItem key={hud.hoveredLoot.id} item={hud.hoveredLoot.equip} char={activeChar} difficulty={currentDiff}
+          x={pointer.current?.x ?? 0} y={pointer.current?.y ?? 0} />
       )}
 
       {/* NEARBY PROP / NPC INTERACTION PILL */}
@@ -725,7 +743,8 @@ export const App: React.FC = () => {
             {['左键', '右键', '1', '2', '3', '4'].map((keyLbl, idx) => {
               const sk = ALL_SKILLS.find((s) => s.id === activeChar.hotbar[idx]);
               const cd = hud?.skillCds[idx] ?? 0;
-              const locked = sk ? activeChar.level < sk.unlockCharLvl : false;
+              const granted = sk?.id === 'ar_blink' && hasEnigma(activeChar);
+              const locked = sk && !granted && (activeChar.level < sk.unlockCharLvl || sk.classId !== activeChar.classId);
               return (
                 <div
                   key={keyLbl}
@@ -737,7 +756,7 @@ export const App: React.FC = () => {
                   {sk && <img src={sk.icon} alt={sk.name} style={{ opacity: locked ? 0.35 : 1 }} />}
                   {locked && sk && (
                     <div className="slot-cd-mask" style={{ fontSize: '0.66rem', color: '#ff8a8a' }}>
-                      Lv.{sk.unlockCharLvl}
+                      {sk.classId !== activeChar.classId ? '需谜团' : 'Lv.' + sk.unlockCharLvl}
                     </div>
                   )}
                   {!locked && cd > 0.15 && <div className="slot-cd-mask">{cd}</div>}
@@ -798,9 +817,9 @@ export const App: React.FC = () => {
           />
           <div className="orb-shine" />
           <div className="orb-text">
-            <span style={{ fontSize: '0.66rem', color: '#e6dec8' }}>{classMeta.resourceName}</span>
+            <span style={{ fontSize: '0.66rem', color: '#e6dec8' }}>{hud?.maxMp === 0 ? '祭血术' : classMeta.resourceName}</span>
             <span>
-              {hud?.mp ?? 0}/{hud?.maxMp ?? 0}
+                {hud?.maxMp === 0 ? '耗生命' : (hud?.mp ?? 0) + '/' + (hud?.maxMp ?? 0)}
             </span>
           </div>
         </div>
@@ -820,6 +839,7 @@ export const App: React.FC = () => {
 
       {modal?.type === 'skills' && (
         <SkillsAndTreeModal
+          key={modal.tab}
           initialTab={modal.tab}
           char={activeChar}
           onMutateAccount={mutateAccount}
@@ -829,6 +849,7 @@ export const App: React.FC = () => {
 
       {modal?.type === 'town' && (
         <CraftingAndTownModal
+          key={modal.tab}
           initialTab={modal.tab}
           account={account}
           char={activeChar}
@@ -839,7 +860,8 @@ export const App: React.FC = () => {
             loadMapIntoRuntime(generateDungeonMap({ difficulty: diff, globalFloor: gf }), activeChar);
           }}
           onLaunchAtlasMap={(mapStone) => {
-            // Consume map stone and open T1..T16 Abyssal Map!
+            if (!mapStone.isMapStone || !mapStone.mapTier || mapStone.mapTier > activeChar.highestAtlasTier ||
+                !activeChar.inventory.some(i => i.uid === mapStone.uid)) return;
             mutateAccount((prev) => ({
               ...prev,
               characters: prev.characters.map((c) =>
@@ -865,6 +887,7 @@ export const App: React.FC = () => {
             );
           }}
           onLaunchPinnacleBoss={() => {
+            if (activeChar.highestAtlasTier < 16 || Object.values(account.apostleKeys).some(n => n < 1)) return;
             mutateAccount((prev) => ({
               ...prev,
               apostleKeys: {
@@ -884,6 +907,31 @@ export const App: React.FC = () => {
   );
 };
 
+function FloatingItem({ item, char, difficulty, x, y }: {
+  item: EquipmentItem; char: CharacterSave; difficulty: DifficultyId; x: number; y: number;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const onWheel = (event: WheelEvent) => {
+      const el = ref.current;
+      if (el && el.scrollHeight > el.clientHeight) el.scrollTop += event.deltaY;
+    };
+    window.addEventListener('wheel', onWheel, { passive: true });
+    return () => window.removeEventListener('wheel', onWheel);
+  }, []);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = (at: number, size: number, limit: number) =>
+      Math.max(8, Math.min(limit - size - 8, at + size + 22 > limit ? at - size - 14 : at + 14));
+    el.style.left = fit(x, el.offsetWidth, window.innerWidth) + 'px';
+    el.style.top = fit(y, el.offsetHeight, window.innerHeight) + 'px';
+  });
+  return <div ref={ref} className="floating-item">
+    <ItemTooltip item={item} char={char} difficulty={difficulty} />
+  </div>;
+}
+
 function drawMinimap(cvs: HTMLCanvasElement | null, rt: DungeonCombatRuntime) {
   if (!cvs) return;
   const ctx = cvs.getContext('2d');
@@ -897,7 +945,6 @@ function drawMinimap(cvs: HTMLCanvasElement | null, rt: DungeonCombatRuntime) {
   const scale = Math.min(w / map.width, h / map.height);
   const ox = Math.floor((w - map.width * scale) / 2);
   const oy = Math.floor((h - map.height * scale) / 2);
-
   for (let y = 0; y < map.height; y++) {
     for (let x = 0; x < map.width; x++) {
       if (map.visibility[y][x] === 0) continue;

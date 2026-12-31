@@ -618,6 +618,18 @@ export function generateDungeonMap(opts: {
   }
 
   const diffTitle = difficulty === 'normal' ? '普通' : difficulty === 'nightmare' ? '噩梦' : '地狱';
+  // A random supply chest can coincide with an interior pillar.
+  for (const p of props) {
+    const tile = tiles[Math.floor(p.y / TILE_SIZE)]?.[Math.floor(p.x / TILE_SIZE)];
+    if (tile !== 'wall' && tile !== 'void') continue;
+    const room = rooms.find(r => p.x >= r.x * TILE_SIZE && p.x < (r.x + r.w) * TILE_SIZE &&
+      p.y >= r.y * TILE_SIZE && p.y < (r.y + r.h) * TILE_SIZE);
+    if (room) {
+      p.x = (room.cx + 0.5) * TILE_SIZE;
+      p.y = (room.cy + 0.5) * TILE_SIZE;
+    }
+  }
+
   const title = isPinnacle
     ? '终极神域 · 原初虚空王座 (Lv.100 真神决战)'
     : mapTier

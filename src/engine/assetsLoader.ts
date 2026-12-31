@@ -3,6 +3,8 @@ import { ASSET_MANIFEST } from '../data/assetManifest';
 class PixelAssetCache {
   private images = new Map<string, HTMLImageElement>();
   private loading = new Set<string>();
+  private failed = new Set<string>();
+  private preload?: Promise<void>;
   public readyCount = 0;
   public totalCount = 0;
 
@@ -12,7 +14,7 @@ class PixelAssetCache {
     if (cached && cached.complete && cached.naturalWidth > 0) {
       return cached;
     }
-    if (!cached && !this.loading.has(src)) {
+    if (!cached && !this.failed.has(src) && !this.loading.has(src)) {
       this.loadOne(src);
     }
     return null;
@@ -31,6 +33,7 @@ class PixelAssetCache {
         resolve();
       };
       img.onerror = () => {
+        this.failed.add(src);
         this.loading.delete(src);
         this.readyCount++;
         resolve();
@@ -40,6 +43,7 @@ class PixelAssetCache {
   }
 
   public async preloadCore(): Promise<void> {
+    if (this.preload) return this.preload;
     const urls = new Set<string>();
     Object.values(ASSET_MANIFEST.heroes).forEach((h) => urls.add(h.sheet));
     Object.values(ASSET_MANIFEST.animMonsters).forEach((m) => urls.add(m.sheet));
@@ -63,7 +67,8 @@ class PixelAssetCache {
     Object.values(ASSET_MANIFEST.skills).forEach((u) => urls.add(u));
     Object.values(ASSET_MANIFEST.items).forEach((arr) => arr.forEach((u) => urls.add(u)));
 
-    await Promise.all(Array.from(urls).map((u) => this.loadOne(u)));
+    this.preload = Promise.all(Array.from(urls).map(u => this.loadOne(u))).then(() => undefined);
+    return this.preload;
   }
 }
 

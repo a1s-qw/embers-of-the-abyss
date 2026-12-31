@@ -93,7 +93,7 @@ export const CraftingAndTownModal: React.FC<Props> = ({
   const handleTemper = () => {
     if (!activeCraftEntry) return;
     const { item, fromSlot } = activeCraftEntry;
-    if (item.corrupted || item.isMapStone || item.temperLevel >= 15) return;
+    if ((!item.baseArmor && !item.baseWeaponMin) || item.corrupted || item.isMapStone || item.temperLevel >= 15) return;
     const dustCost = 8 + item.temperLevel * 7;
     const goldCost = 80 + item.temperLevel * 120;
     if (account.currencies.dust < dustCost || char.gold < goldCost) {
@@ -188,7 +188,7 @@ export const CraftingAndTownModal: React.FC<Props> = ({
       forceRarity: rarity,
       forceSlot: slot
     });
-    if (rarity === 'legendary' || rarity === 'set') soundEngine.playLegendaryDrop();
+    if (gambled.rarity === 'legendary' || gambled.rarity === 'set') soundEngine.playLegendaryDrop();
     else soundEngine.playCoin();
 
     onMutateAccount((prev) => ({
@@ -230,7 +230,7 @@ export const CraftingAndTownModal: React.FC<Props> = ({
 
   const buyAtlasMap = (tier: number) => {
     const cost = 800 + tier * 450;
-    if (char.gold < cost || char.inventory.length >= 40) return;
+    if (tier > char.highestAtlasTier || char.gold < cost || char.inventory.length >= 40) return;
     soundEngine.playCraft();
     const stone = generateMapStone(tier);
     onMutateAccount((prev) => ({
@@ -351,7 +351,7 @@ export const CraftingAndTownModal: React.FC<Props> = ({
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 165, overflowY: 'auto' }}>
                       {char.inventory.filter((i) => i.isMapStone).length === 0 && (
                         <div style={{ fontSize: '0.77rem', color: 'var(--text-muted)' }}>
-                          暂无秘境符石（地狱首领必掉，或达到 Lv.60 后直接从下方舆图官处购入）。
+                        通关地狱第 25 层后解锁 T1。击败各阶首领，逐阶解锁更高阶符石。
                         </div>
                       )}
                       {char.inventory
@@ -373,22 +373,22 @@ export const CraftingAndTownModal: React.FC<Props> = ({
                               <div style={{ color: '#e8a8ff', fontWeight: 700 }}>{mp.name}</div>
                               <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>{mp.uniquePowerText}</div>
                             </div>
-                            <button className="rpg-btn primary" style={{ padding: '4px 10px', fontSize: '0.75rem' }} onClick={() => onLaunchAtlasMap(mp)}>
-                              开启裂隙
+                            <button className="rpg-btn primary" style={{ padding: '4px 10px', fontSize: '0.75rem' }} disabled={!mp.mapTier || mp.mapTier > char.highestAtlasTier} onClick={() => onLaunchAtlasMap(mp)}>
+                            {(mp.mapTier ?? 1) > char.highestAtlasTier ? '阶位未解锁' : '开启裂隙'}
                             </button>
                           </div>
                         ))}
                     </div>
                   </div>
 
-                  {/* Purchase Map Stones (Unlocked at Lv.60+ or highestAtlasTier >= 1) */}
+
                   <div style={{ borderTop: '1px solid var(--stone-700)', paddingTop: 8 }}>
                     <div style={{ fontSize: '0.78rem', color: 'var(--gold-bright)', marginBottom: 6 }}>
                       舆图官符石补给 (当前金币: {char.gold.toLocaleString()}):
                     </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {[1, 5, 10, 14, 16].map((t) => {
-                        const allowed = char.level >= 60 || char.highestAtlasTier >= 1;
+                      {Array.from({ length: 16 }, (_, i) => i + 1).map((t) => {
+                      const allowed = char.highestAtlasTier >= t && char.inventory.length < 40;
                         const cost = 800 + t * 450;
                         return (
                           <button
@@ -430,10 +430,10 @@ export const CraftingAndTownModal: React.FC<Props> = ({
                   <button
                     className="rpg-btn primary"
                     style={{ width: '100%' }}
-                    disabled={!hasAll4Keys}
+                    disabled={!hasAll4Keys || char.highestAtlasTier < 16}
                     onClick={onLaunchPinnacleBoss}
                   >
-                    {hasAll4Keys ? '★ 献祭四使徒神钥 · 开启 Lv.100 真神决战 ★' : '需集齐全部 4 枚深渊使徒神钥'}
+                    {char.highestAtlasTier < 16 ? '需先解锁 T16' : hasAll4Keys ? '★ 献祭四使徒神钥 · 开启 Lv.100 真神决战 ★' : '需集齐全部 4 枚深渊使徒神钥'}
                   </button>
                 </div>
               </div>
@@ -471,7 +471,7 @@ export const CraftingAndTownModal: React.FC<Props> = ({
                 </div>
               </div>
 
-              <div className="stone-box" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="stone-box" style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0, overflowY: 'auto' }}>
                 {activeCraftEntry ? (
                   <>
                     <ItemTooltip
@@ -488,7 +488,7 @@ export const CraftingAndTownModal: React.FC<Props> = ({
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <button
                         className="rpg-btn primary"
-                        disabled={activeCraftEntry.item.corrupted || activeCraftEntry.item.isMapStone || activeCraftEntry.item.temperLevel >= 15}
+                        disabled={(!activeCraftEntry.item.baseArmor && !activeCraftEntry.item.baseWeaponMin) || activeCraftEntry.item.corrupted || activeCraftEntry.item.isMapStone || activeCraftEntry.item.temperLevel >= 15}
                         onClick={handleTemper}
                       >
                         铁匠淬炼 +{activeCraftEntry.item.temperLevel + 1} ({8 + activeCraftEntry.item.temperLevel * 7}魔尘 +{' '}
