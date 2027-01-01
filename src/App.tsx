@@ -54,6 +54,8 @@ export const App: React.FC = () => {
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [currentDiff, setCurrentDiff] = useState<DifficultyId>('normal');
   const [imeWarning, setImeWarning] = useState(false);
+  const [showKeys, setShowKeys] = useState(() => new URLSearchParams(window.location.search).get('keys') === '1');
+  const lastMove = useRef('等待按键');
   const [navGuardWarning, setNavGuardWarning] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -260,7 +262,10 @@ export const App: React.FC = () => {
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) {
+        if (!modalRef.current && !isEditableTarget(e.target)) lastMove.current = '组合键 · 请松开 Ctrl / Alt / Win';
+        return;
+      }
       if ((e.key === 'Escape' || (e.code === 'KeyO' && modalRef.current?.type === 'settings')) && modalRef.current) {
         e.preventDefault();
         setModal(null);
@@ -272,8 +277,9 @@ export const App: React.FC = () => {
       if (!modalRef.current && runtimeRef.current) {
         const moveKey = runtimeRef.current.pressKeyEvent(e);
         if (moveKey) {
+          lastMove.current = moveKey.replace('Key', '') + (isImeKeyEvent(e) ? ' · 输入法' : '');
           e.preventDefault();
-          e.stopPropagation();
+          e.stopImmediatePropagation();
           if (isImeKeyEvent(e)) {
             flagImeInterference();
             focusGameCanvas();
@@ -283,6 +289,7 @@ export const App: React.FC = () => {
       }
 
       if (isImeKeyEvent(e) && !modalRef.current) {
+        lastMove.current = '输入法未提供方向 · 请切换英文';
         flagImeInterference();
         focusGameCanvas();
       }
@@ -797,6 +804,7 @@ export const App: React.FC = () => {
         ref={canvasRef}
         className="game-canvas"
         tabIndex={0}
+        inputMode="none"
         onPointerDown={(e) => {
           if (e.button === 0 || e.button === 2) {
             try {
@@ -838,6 +846,18 @@ export const App: React.FC = () => {
           positionMouse(rt, cvs, e.clientX, e.clientY);
         }}
       />
+
+      {showKeys && !modal && runtimeRef.current && (
+        <div data-testid="movement-check" style={{
+          position:'absolute', top:8, left:'50%', transform:'translateX(-50%)', zIndex:12,
+          background:'#17131bf2', color:'#ffdf9e', border:'1px solid #966639',
+          padding:'5px 10px', borderRadius:5, fontSize:13, fontVariantNumeric:'tabular-nums'
+        }}>
+          {lastMove.current}　·　{runtimeRef.current.isMoving ? '移动中' : '静止'}　
+          X {Math.round(runtimeRef.current.playerX)}　Y {Math.round(runtimeRef.current.playerY)}
+          <button className="menu-btn" aria-label="关闭按键检测" onClick={()=>setShowKeys(false)}>×</button>
+        </div>
+      )}
 
       {/* TOP-LEFT HERO PORTRAIT, ALERTS & TOWN DPS DUMMY METER */}
       <div className="hud-top-left">

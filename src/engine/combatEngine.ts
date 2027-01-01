@@ -242,8 +242,11 @@ export function isImeKeyEvent(e: KeyLikeEvent): boolean {
 }
 
 export function resolveMoveKey(e: KeyLikeEvent): MoveKeyCode | null {
-  // During composition the reported letter can belong to the IME, not the physical key.
-  if (isImeKeyEvent(e) && e.code && MOVE_CODE_SET.has(e.code)) return e.code as MoveKeyCode;
+  // Match the physical cluster before translated letters. Layout mode retains
+  // the original character bindings for keyboards such as Dvorak.
+  if ((preferences.physicalWASD || isImeKeyEvent(e)) && e.code && MOVE_CODE_SET.has(e.code)) {
+    return e.code as MoveKeyCode;
+  }
   const rawKey = e.key ?? '';
   if (rawKey === 'ArrowUp' || rawKey === 'Up') return 'ArrowUp';
   if (rawKey === 'ArrowDown' || rawKey === 'Down') return 'ArrowDown';
@@ -279,6 +282,8 @@ export function resolveMoveKey(e: KeyLikeEvent): MoveKeyCode | null {
 }
 
 export function collectMoveKeysForRelease(e: KeyLikeEvent): string[] {
+  // A translated KeyD can report "a". Releasing it must not drop a held KeyA.
+  if (preferences.physicalWASD && e.code && MOVE_CODE_SET.has(e.code)) return [e.code];
   const out = new Set<string>();
   const resolved = resolveMoveKey(e);
   if (resolved) out.add(resolved);

@@ -12,7 +12,7 @@ interface PanelProps { rt: DungeonCombatRuntime; close: () => void }
 export function Journey({rt, char, open}: {rt:DungeonCombatRuntime; char:CharacterSave; open:()=>void}) {
   const { step, hasDrop } = rt.training;
   const cues = [
-    ['试试身手', '按 WASD 向下走，靠近金色标记的木桩。'],
+    ['试试身手', '按住 S 向下走，靠近金色标记的木桩。'],
     ['第一击', '瞄准木桩，按住鼠标左键攻击。近战需要贴近。'],
     ['避开冲击', '红圈蓄满前，按方向键 + 空格冲出去。练习不会扣血。'],
     hasDrop ? ['拾取手套', '靠近光点再按一次 E，把手套收入行囊。']
@@ -52,13 +52,13 @@ export function Settings({rt, close}: PanelProps) {
   return <div className="modal-backdrop" onClick={close}>
     <section role="dialog" aria-label="游戏设置" className="journal options-panel" onClick={e=>e.stopPropagation()}>
       <header><h2>游戏设置</h2><button className="menu-btn" onClick={close}>关闭 [Esc]</button></header>
-      <p>深渊余烬　/　3.1　 ·　设置自动保存在当前浏览器</p>
+      <p>深渊余烬　/　3.1.1　 ·　设置自动保存在当前浏览器</p>
       {levels.map(([key, label])=><label className="range-row" key={key}>{label}
         <input aria-label={label} type="range" min="0" max="100" value={opts[key]}
           onChange={e=>change({[key]:Number(e.target.value)})} />
         <output>{opts[key]}%</output></label>)}
       <div className="flags">
-        {([['flashes','命中闪光'],['stop','重击停顿'],['detail','环境粒子与拖尾']] as const).map(([k,label])=>
+        {([['flashes','命中闪光'],['stop','重击停顿'],['detail','环境粒子与拖尾'],['physicalWASD','优先实体 WASD 键位']] as const).map(([k,label])=>
           <label key={k}><input type="checkbox" checked={opts[k]} onChange={()=>change({[k]:!opts[k]})}/>{label}</label>)}
       </div>
       <label className="loot-rule">地面装备显示

@@ -340,10 +340,21 @@ test('WASD movement works across standard, Shift/CapsLock, non-QWERTY, and Chine
   rt.releaseKeyEvent({ key: 'W', code: 'KeyW', keyCode: 87 });
   assert.equal(rt.keysDown.size, 0);
 
-  // 2. Non-QWERTY (e.g. Dvorak: W is on physical Comma; E is on physical KeyD and must NOT move right)
-  assert.equal(resolveMoveKey({ key: 'w', code: 'Comma' }), 'KeyW');
-  assert.equal(resolveMoveKey({ key: 'e', code: 'KeyD' }), null);
-  assert.equal(resolveActionCode({ key: 'e', code: 'KeyD' }), 'KeyE');
+  // 2. Physical keys survive translations. Layout mode still supports Dvorak.
+  assert.equal(resolveMoveKey({ key: 'e', code: 'KeyD' }), 'KeyD');
+  assert.equal(resolveMoveKey({ key: 'z', code: 'KeyW' }), 'KeyW');
+  rt.pressKeyEvent({key:'a', code:'KeyA'});
+  rt.pressKeyEvent({key:'a', code:'KeyD'});
+  rt.releaseKeyEvent({key:'a', code:'KeyD'});
+  assert.deepEqual([...rt.keysDown], ['KeyA']);
+  rt.resetInput();
+  const original = preferences.physicalWASD;
+  try {
+    preferences.physicalWASD = false;
+    assert.equal(resolveMoveKey({ key: 'w', code: 'Comma' }), 'KeyW');
+    assert.equal(resolveMoveKey({ key: 'e', code: 'KeyD' }), null);
+    assert.equal(resolveActionCode({ key: 'e', code: 'KeyD' }), 'KeyE');
+  } finally { preferences.physicalWASD = original; }
 
   // 3. Chinese IME (key === 'Process', keyCode === 229, code === 'KeyD') + swallowed keyup safety expiry
   const beforeImeX = rt.playerX;
