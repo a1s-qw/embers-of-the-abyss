@@ -4,7 +4,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 let browser;
 try{
   for(let attempt=0;attempt<60&&!browser;attempt++){
-    try{browser=await chromium.connectOverCDP('http://127.0.0.1:9364',{timeout:2000})}catch{await wait(500)}
+    try{browser=await chromium.connectOverCDP('http://127.0.0.1:9364',{timeout:2000})}catch(error){if(attempt===12)console.log(error.message);await wait(500)}
   }
   assert.ok(browser,'WebView2 did not start');
   const context=browser.contexts()[0];

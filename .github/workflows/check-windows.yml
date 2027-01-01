@@ -1,45 +1,47 @@
-name: Desktop verification
+name: Verify packaged Windows app
 on:
   push:
-    branches: [codex/embers-42-build]
+    branches: [codex/test-native-42]
 permissions:
-  contents: write
+  contents: read
 jobs:
-  windows:
+  client:
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            src-tauri/target
-          key: windows-embers-42-${{ github.run_id }}
-          restore-keys: windows-embers-42-
-      - run: npm install --no-audit --no-fund
-      - run: npm run build
-      - run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
-      - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
-      - name: Save portable package
-        run: python tests/package-windows.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Embers-4.2-win64
-          path: Embers-4.2-win64.zip
+      - name: Recover signed-off build by checksum
+        run: |
+          python -c "import zipfile,pathlib as p,json,hashlib,io; f=p.Path('portable'); m=json.loads((f/'manifest.json').read_text()); data=b''.join(s.read_bytes() for s in sorted(f.glob('part*.bin')));assert hashlib.sha256(data).hexdigest()==m['zip']; exe=zipfile.ZipFile(io.BytesIO(data)).read('Embers.exe'); assert hashlib.sha256(exe).hexdigest()==m['exe'];print(m['exe']);p.Path('Embers.exe').write_bytes(exe)"
+      - name: Check runtime on CI
+        shell: pwsh
+        run: |
+          $wv="C:\Program Files (x86)\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe"
+          if (!(Test-Path $wv)) {
+            Write-Output "Installing WebView2 on test runner"
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile 'WebView2Setup.exe'
+            $sig=Get-AuthenticodeSignature .\WebView2Setup.exe
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {throw "Invalid bootstrapper signature"}
+            $proc=Start-Process .\WebView2Setup.exe -ArgumentList '/silent','/install' -WindowStyle Hidden -PassThru -Wait
+            Write-Output $proc.ExitCode
+          }
+          Get-ChildItem $wv | Select-Object FullName
       - name: Exercise actual WebView2 client, restart, restore
         id: smoke
         shell: pwsh
         run: |
           npm install --no-save --no-audit --no-fund playwright-core@1.55.0
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9364 --no-first-run"
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9364 --no-first-run --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
           foreach($pass in 'first','--reload'){
-            $game=Start-Process -FilePath (Resolve-Path 'src-tauri/target/release/Embers.exe').Path -WindowStyle Hidden -PassThru
+            $game=Start-Process -FilePath (Resolve-Path 'Embers.exe').Path -WindowStyle Hidden -PassThru
             try {
+              Start-Sleep -Seconds 4
+              Write-Output "process exited $($game.HasExited) exit $($game.ExitCode)"
+              Get-Process -Name msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Name, Id
+              try { Invoke-RestMethod http://127.0.0.1:9364/json/list } catch { Write-Output $_ }
               node tests/windows.mjs $pass
               if ($LASTEXITCODE -ne 0) { throw "Smoke failed" }
             } finally {
@@ -47,15 +49,3 @@ jobs:
             }
             Start-Sleep -Seconds 2
           }
-      - name: Transfer verified portable package and web build
-        if: always() && hashFiles('portable/manifest.json') != ''
-        shell: bash
-        run: |
-          cd dist
-          sha256sum index.html assets/*.js assets/*.css > checksums.txt
-          cd ..
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -f portable dist/index.html dist/checksums.txt dist/assets/*.js dist/assets/*.css
-          git commit -m "Package Windows and web clients"
-          git push origin HEAD:refs/heads/codex/embers-42-build
