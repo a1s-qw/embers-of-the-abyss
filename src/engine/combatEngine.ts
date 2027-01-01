@@ -1,3 +1,5 @@
+import {Chronicle,paintGrove} from './chronicle';
+import {hasShield,resonance} from './schools';
 import { Grid,compact } from './spatial';
 import { detail,graphics } from './performance';
 import { drawSalvo } from './salvo';
@@ -46,6 +48,9 @@ import {
 } from '../types/game';
 
 export interface MonsterEntity {
+  tactic?:number; actionAt?:number; think?:number; buddy?:MonsterEntity; cover?:MonsterEntity;
+  brace?:number; guardAngle?:number; called?:boolean; windup?:{x:number;y:number;timer:number;radius:number};
+  brokenFor?:number; stagger?:number; mark?:number; wet?:number; gravity?:number;
   id: string;
   tpl: MonsterTemplate;
   name: string;
@@ -93,6 +98,7 @@ export interface MonsterEntity {
 }
 
 export interface ProjectileEntity {
+  skill?:string; seek?:MonsterEntity;
   shape?: 'arrow' | 'orb' | 'blade';
   id: string;
   fromPlayer: boolean;
@@ -116,6 +122,7 @@ export interface ProjectileEntity {
 }
 
 export interface GroundZoneEntity {
+  skill?:string;
   id: string;
   fromPlayer: boolean;
   kind: 'rain' | 'blackhole' | 'fire_trail' | 'enemy_freeze_bomb' | 'enemy_molten_bomb' | 'enemy_plague' | 'totem';
@@ -354,6 +361,285 @@ export function cameraShake(magnitude:number, strength:number) {
 }
 
 export class DungeonCombatRuntime {
+
+  public chapter:Chronicle;
+  public openBook?:()=>void;
+  public attuned?:string;
+  public techniqueCd=0;
+  public charging=0;
+  public blockTime=0;
+  public blockCd=0;
+  public retaliation=0;
+  public focus=0;
+  public chargeKind?:ReturnType<typeof weapon>;
+  public tempo=0;
+  private justDashed=0;
+  private chainHits=0;
+  private chainEnd=0;
+  private fireballs=0;
+  private spiritLife:number[]=[];
+  private nextSpirit=0;
+  private lastAlert=0;
+  private perfect(){
+    if(!this.justDashed)return;
+    this.justDashed=0;this.tempo=.16;this.retaliation=2.6;
+    this.dashCd=Math.max(0,this.dashCd-.95);
+    this.addFloatingText(this.playerX,this.playerY-45,'完美闪避 · 反击','#8dffe1',1.2);
+    this.feedback.emit('dash',this.playerX,this.playerY,150,.32);
+    soundEngine.playRuneDrop();
+  }
+  public parry(c:CharacterSave){
+    if(!hasShield(c.equipment.offHand)||this.blockCd>0||this.frozenFor>0||this.hp<=0||c.dead||this.expedition.paused)return;
+    this.blockTime=.48;this.blockCd=2.6;
+    this.feedback.emit('hit',this.playerX,this.playerY,85,.3);
+  }
+  public startArt(c:CharacterSave){
+    if(this.chargeKind||this.techniqueCd>0||this.hp<=0||c.dead||this.frozenFor>0||this.expedition.paused)return;
+    this.chargeKind=weapon(c);this.charging=0;
+    if(!['bow','sword'].includes(this.chargeKind))this.releaseArt(c);
+  }
+  public releaseArt(c:CharacterSave){
+    const hand=this.chargeKind,k=this.charging;
+    this.chargeKind=undefined;this.charging=0;
+    if(!hand||weapon(c)!==hand||this.techniqueCd>0||this.hp<=0||c.dead||this.frozenFor>0||this.expedition.paused)return;
+    const x=this.playerX,y=this.playerY,a=this.aimAngle,ux=Math.cos(a),uy=Math.sin(a);
+    this.techniqueCd=3.6*(1-this.stats.cdr*.6);
+    this.swingAngle=a;this.swingAnim=.24;
+    this.casting='art_'+hand;
+    try{
+      const color=styles[hand].color;
+      if(hand==='bow'||hand==='staff'){
+        const bow=hand==='bow';
+        this.spawnPlayerProjectiles(a,1,bow?805:445,bow?9:12,'fire',bow?1.6+3*k:1.7+this.focus*.73,bow?5:0,0,bow?0:80+this.focus*15,'#ff963d',false,x,y,bow?'arrow':'orb');
+        if(!bow)this.focus=0;
+        soundEngine.playSpell('fire');return;
+      }
+      const r=hand==='scythe'?158:hand==='spear'?225:hand==='dagger'?190:125;
+      const arc=hand==='scythe'?Math.PI:hand==='spear'?.29:hand==='dagger'?.48:1.5;
+      const ratio=hand==='sword'?1.8+k*2.6:hand==='scythe'?1.9+this.focus*.5:hand==='dagger'?2.2+this.chainHits*.55:3;
+      this.slashes.push({x,y,angle:a,radius:r,color,weapon:hand,halfArc:arc,fullCircle:arc===Math.PI,life:.3,maxLife:.3});
+      if(hand==='spear')this.bolts.push({points:[{x,y},{x:x+ux*r,y:y+uy*r}],color,life:.18});
+      if(hand==='dagger'){
+        const victim=this.monsters.find(m=>m.hp>0&&Math.hypot(m.x-x,m.y-y)<r&&
+          (m.x-x)*ux+(m.y-y)*uy>Math.hypot(m.x-x,m.y-y)*.86&&this.clearPath(x,y,m.x,m.y));
+        if(victim){
+          const tx=victim.x+ux*27,ty=victim.y+uy*27;
+          if(this.clearPath(x,y,tx,ty,10)){this.playerX=tx;this.playerY=ty;this.updateSight()}
+          victim.mark=4;
+          this.applyDamageToMonster(victim,this.rollPlayerDamage('physical',ratio,false,true,false).dmg,true,'physical',c);
+        }else this.techniqueCd=.5;
+        this.chainHits=0;
+      }else{
+        if(hand==='scythe')this.focus=0;
+        this.hitMonstersInCone(x,y,a,r,arc,hand==='sword'?'fire':'physical',ratio,true,c);
+        if(hand==='spear')for(let i=0;i<12;i++)this.movePlayer(ux*7,uy*7);
+      }
+      this.feedback.emit(hand==='sword'?'fire':'slash',x+ux*42,y+uy*42,r*1.5,.34,a);
+      soundEngine.playHeavySlam();
+    }finally{this.casting=undefined}
+  }
+  public get vulnerable(){
+    return this.monsters.find(m=>m.tier==='boss'&&m.hp>0&&(m.brokenFor??0)>0&&
+      Math.hypot(m.x-this.playerX,m.y-this.playerY)<=128&&this.clearPath(this.playerX,this.playerY,m.x,m.y));
+  }
+  public executeBoss(c:CharacterSave){
+    const m=this.vulnerable;
+    if(!m||this.hp<=0||this.frozenFor>0||this.expedition.paused||m.shieldActiveTimer>0)return false;
+    m.brokenFor=0;m.frozenTimer=0;m.stagger=0;
+    this.addFloatingText(m.x,m.y-45,'处决','#ffdf92',1.4);
+    this.feedback.emit('smash',m.x,m.y,204,.45);soundEngine.playHeavySlam();
+    this.applyDamageToMonster(m,Math.floor(m.maxHp*.1+this.stats.sheetDps*1.25),false,'physical',c,true);
+    return true;
+  }
+  private react(m:MonsterEntity,c:CharacterSave,e:ElementType,dmg:number,skill?:string){
+    const hand=weapon(c),counter=this.retaliation>0;
+    const heavy=skill?.startsWith('art_')||skill==='vg_hammer'||skill==='vg_leap'||skill==='vg_earthshatter';
+    const range=Math.hypot(m.x-this.playerX,m.y-this.playerY);
+    if(hand==='dagger'){this.chainHits=Math.min(3,this.chainHits+1);this.chainEnd=2}
+    if(hand==='spear'&&range>=95)dmg*=1.45;
+    if(this.attuned==='blood')dmg*=1+.5*(1-this.hp/this.stats.maxHp);
+    if(this.attuned==='spin'&&skill==='vg_whirlwind')this.mp=Math.min(this.stats.maxMp,this.mp+2);
+    if(this.attuned==='shade'&&m.mark)dmg*=1.4;
+    if(this.attuned==='storm'&&e==='lightning')m.shockTimer=2;
+    if(this.attuned==='venom'&&hand==='bow'){m.poisonTimer=4;m.poisonDps=Math.max(m.poisonDps,dmg*.2)}
+    if(m.tactic===0&&(m.brace??0)>0&&!heavy&&Math.cos(m.guardAngle!-Math.atan2(this.playerY-m.y,this.playerX-m.x))>.3)dmg*=.4;
+    if(m.tier==='boss'){
+      if((m.brokenFor??0)>0)dmg*=1.4;
+      else{
+        m.stagger=(m.stagger??0)+(counter?38:heavy?25:(m.armorBreakUntil??0)>this.totalTime?10:5);
+        if(m.stagger>=100){
+          m.stagger=0;m.brokenFor=3;m.frozenTimer=3;m.telegraph=undefined;m.shieldActiveTimer=0;
+          this.addFloatingText(m.x,m.y-38,'破防 · 靠近按 E','#ffe28a',1.2);
+        }
+      }
+    }
+    if(counter){
+      this.retaliation=0;
+      if(c.classId==='ranger'){
+        const a=Math.atan2(m.y-this.playerY,m.x-this.playerX);
+        this.spawnPlayerProjectiles(a,3,560,7,'physical',.85,2,0,0,'#c5ffdc',false,this.playerX,this.playerY,'arrow');
+        for(const p of this.projectiles.slice(-3))p.seek=m;
+      }else if(c.classId==='arcanist'){
+        dmg*=1.6;this.mp=Math.min(this.stats.maxMp,this.mp+15);
+        this.feedback.emit('arcane',m.x,m.y,150,.38);
+        for(const id of c.hotbar)this.skillCds[id]=Math.max(0,(this.skillCds[id]??0)-1.5);
+      }else{dmg*=2;this.feedback.emit('slash',m.x,m.y,170,.35)}
+    }
+    let name='',element:ElementType='fire',radius=112;
+    if(m.frozenTimer>0&&m.tier!=='boss'&&(heavy||this.attuned==='ice'||skill==='ar_fireball')){
+      m.frozenTimer=0;name='碎冰';element='cold';
+    }else if(skill==='ar_meteor'&&(m.gravity??0)>0){
+      name='引力坍缩';element='chaos';radius=175;m.gravity=0;
+    }else if(m.poisonTimer>0&&e==='fire'){
+      name='毒气爆燃';m.poisonTimer=0;m.poisonDps=0;
+    }else if(m.bleedTimer>0&&hand==='scythe'){
+      name='鲜血收割';m.bleedTimer=0;m.bleedDps=0;this.healFraction(.025);element='physical';
+    }else if(m.burnTime&&skill==='vg_whirlwind'){
+      name='炎旋';m.burnTime=0;m.burnDps=0;radius=144;
+    }else if(m.mark&&hand==='bow'){
+      name='灵魂分裂';element='chaos';m.mark=0;
+      this.spawnPlayerProjectiles(this.aimAngle,5,370,6,'chaos',.7,1,0,0,'#c5a6ff',true,m.x,m.y,'orb');
+    }else if(e==='lightning'&&(m.wet||this.map.grove===2&&this.map.tiles[Math.floor(m.y/40)]?.[Math.floor(m.x/40)]==='hazard')){
+      name='连锁感电';element='lightning';m.wet=0;radius=205;
+    }else if(skill==='vg_hammer'&&this.attuned==='hammer'){
+      name='雷霆重击';element='lightning';
+    }
+    if(e==='cold')m.wet=3;
+    if(skill==='sr_snare'||skill==='sr_shadowstep')m.mark=4;
+    if(skill==='art_axe')m.armorBreakUntil=this.totalTime+4;
+    if(skill==='art_scythe'){m.bleedTimer=4;m.bleedDps=Math.max(m.bleedDps,dmg*.12)}
+    if(e==='fire'&&skill){m.burnTime=3;m.burnDps=Math.max(m.burnDps??0,dmg*.08)}
+    if(name){
+      dmg*=1.45;
+      this.addFloatingText(m.x,m.y-42,name,ELEMENT_COLORS[element],1.13);
+      this.feedback.emit(impactKind(element,false,false),m.x,m.y,radius*1.8,.34);
+      let count=0;
+      for(const other of this.monsters){
+        if(other===m||other.hp<=0||Math.hypot(other.x-m.x,other.y-m.y)>radius||!this.clearPath(m.x,m.y,other.x,other.y))continue;
+        if(element==='lightning'){
+          other.shockTimer=2;this.bolts.push({points:[{x:m.x,y:m.y},{x:other.x,y:other.y}],color:'#9cdafa',life:.18});
+        }
+        this.applyDamageToMonster(other,Math.round(dmg*.46),false,element,c,true);
+        if(++count>=6)break;
+      }
+    }
+    return Math.round(dmg);
+  }
+  private tickArt(dt:number,c:CharacterSave){
+    this.techniqueCd=Math.max(0,this.techniqueCd-dt);
+    this.blockTime=Math.max(0,this.blockTime-dt);
+    this.blockCd=Math.max(0,this.blockCd-dt);
+    this.justDashed=Math.max(0,this.justDashed-dt);
+    this.retaliation=Math.max(0,this.retaliation-dt);
+    this.chainEnd=Math.max(0,this.chainEnd-dt);
+    if(!this.chainEnd)this.chainHits=0;
+    if(this.chargeKind)this.charging=Math.min(1,this.charging+dt*1.25);
+    if(this.spiritLife.length){
+      this.spiritLife=this.spiritLife.filter(t=>t>this.totalTime);
+      if(this.totalTime>=this.nextSpirit){
+        this.nextSpirit=this.totalTime+.83;
+        const m=this.monsters.find(m=>m.hp>0&&Math.hypot(m.x-this.playerX,m.y-this.playerY)<400&&this.clearPath(this.playerX,this.playerY,m.x,m.y));
+        if(m)this.spawnPlayerProjectiles(Math.atan2(m.y-this.playerY,m.x-this.playerX),this.spiritLife.length,480,7,'chaos',.84,1,0,0,'#9fffea',false,this.playerX,this.playerY,'orb');
+      }
+    }
+  }
+
+
+  // Tactical decisions are staggered. Steering reuses the normal collision checks.
+  private steer(m:MonsterEntity,dt:number,dist:number,dx:number,dy:number,sight:boolean,spd:number,c:CharacterSave){
+    const role=m.tactic;
+    if(role===undefined||m.tier==='boss'||m.tier==='dummy')return false;
+    const move=(x:number,y:number,speed=spd)=>{
+      const k=Math.min(1,speed*dt/Math.max(1,Math.hypot(x,y)));
+      if(this.isWalkable(m.x+x*k,m.y,8))m.x+=x*k;
+      if(this.isWalkable(m.x,m.y+y*k,8))m.y+=y*k;
+    };
+    const t=this.totalTime;
+    if(m.brace)m.brace=Math.max(0,m.brace-dt);
+    if(m.windup){
+      const p=m.windup;p.timer-=dt;
+      if(p.timer<=0){
+        m.windup=undefined;
+        if(role===7){
+          if(m.hp<=0)return true;
+          m.hp=0;m.deathHandled=true;
+          this.feedback.emit('fire',p.x,p.y,180,.42);
+        }else if(this.clearPath(m.x,m.y,p.x,p.y,8)){m.x=p.x;m.y=p.y}
+        if(Math.hypot(this.playerX-p.x,this.playerY-p.y)<p.radius&&this.clearPath(p.x,p.y,this.playerX,this.playerY)){
+          this.damagePlayer(12+this.map.monsterLevel*4,role===7?'fire':'physical',c,m);
+        }
+      }
+      return true;
+    }
+    if(!sight)return false;
+    if((m.think??0)<=t){
+      m.think=t+.5+m.arcaneAngle%1*.2;
+      if(role===0||role===2){
+        m.buddy=this.monsters.find(n=>n!==m&&n.hp>0&&n.tier!=='boss'&&n.tier!=='dummy'&&
+          (role===0?n.tactic===1||n.tactic===2:n.hp<n.maxHp*.7)&&Math.hypot(m.x-n.x,m.y-n.y)<265&&this.clearPath(m.x,m.y,n.x,n.y));
+      }
+      if((m.actionAt??0)<=t){
+        if(role===0&&dist<245){
+          m.brace=1.7;m.guardAngle=Math.atan2(dy,dx);m.actionAt=t+3.5;
+          if(m.buddy)m.buddy.cover=m;
+        }else if(role===2&&m.buddy){
+          const ally=m.buddy;
+          ally.hp=Math.min(ally.maxHp,ally.hp+ally.maxHp*.18);m.actionAt=t+5;
+          this.bolts.push({points:[{x:m.x,y:m.y},{x:ally.x,y:ally.y}],color:'#8ef0b5',life:.4});
+          this.addFloatingText(ally.x,ally.y-34,'祭司治疗','#88ff9e',.88);
+        }else if(role===4&&m.hp<m.maxHp*.3&&!m.called){
+          m.called=true;this.addFloatingText(m.x,m.y-36,'呼援','#ffc06e',1);
+          this.spawnCursedWave(m.x,m.y,2);
+        }else if(role===7&&dist<66||(role===3||role===6)&&dist<145&&
+          (role!==6||this.lastAlert<t)){
+          if(role===6)this.lastAlert=t+1.1;
+          m.windup={x:role===7?m.x:this.playerX,y:role===7?m.y:this.playerY,timer:role===7?1:.65,radius:role===7?91:60};
+          m.actionAt=t+4.2;m.attackCd=1.2;
+          return true;
+        }
+      }
+    }
+    if(role===0&&m.buddy&&m.buddy.hp>0&&dist>55){
+      const b=m.buddy;move(b.x-m.x+dx*65/dist,b.y-m.y+dy*65/dist);
+      return true;
+    }
+    if(((role===1||role===2||role===5)&&dist<125)||(role===4&&m.called&&dist<180)){
+      move(-dx*.85-dy*.35,-dy*.85+dx*.35);return true;
+    }
+    if((role===3||role===6)&&dist>100&&dist<310){
+      const side=m.arcaneAngle>Math.PI?1:-1;
+      move(dx-dy*side,dy+dx*side,spd*1.22);return true;
+    }
+    return false;
+  }
+  private drawTactics(ctx:CanvasRenderingContext2D){
+    ctx.save();
+    for(const m of this.monsters){
+      if(m.hp<=0||(!m.brace&&!m.windup&&!m.mark&&!m.brokenFor)||this.map.visibility[Math.floor(m.y/40)]?.[Math.floor(m.x/40)]!==2)continue;
+      if(m.brace){
+        ctx.strokeStyle='#cbe9ff';ctx.lineWidth=4;ctx.beginPath();ctx.arc(m.x,m.y,25,m.guardAngle!-1.3,m.guardAngle!+1.3);ctx.stroke();
+      }
+      const p=m.windup;
+      if(p){
+        ctx.strokeStyle='#ff8252';ctx.fillStyle='#e44d3d40';ctx.lineWidth=2;
+        ctx.beginPath();ctx.arc(p.x,p.y,p.radius,0,Math.PI*2);ctx.stroke();ctx.fill();
+        ctx.beginPath();ctx.moveTo(m.x,m.y);ctx.lineTo(p.x,p.y);ctx.stroke();
+      }
+      if(m.mark||m.brokenFor){
+        ctx.fillStyle='#ffdb95';ctx.textAlign='center';ctx.font='bold 14px sans-serif';ctx.fillText(m.brokenFor?'破防 · E':'◆',m.x,m.y-40);
+      }
+    }
+    if(this.blockTime||this.charging||this.retaliation){
+      ctx.strokeStyle=this.retaliation?'#7affdf':'#ffd586';ctx.lineWidth=3;
+      ctx.beginPath();ctx.arc(this.playerX,this.playerY,29,-Math.PI/2,Math.PI*2*(this.chargeKind?this.charging:1)-Math.PI/2);ctx.stroke();
+    }
+    for(let i=0;i<this.spiritLife.length;i++){
+      const a=this.totalTime*2+i*Math.PI*2/3;ctx.fillStyle='#94f3d3';ctx.beginPath();
+      ctx.arc(this.playerX+Math.cos(a)*43,this.playerY+Math.sin(a)*29,5,0,Math.PI*2);ctx.fill();
+    }
+    ctx.restore();
+  }
+
   public map: DungeonMap;
   public expedition:Expedition;
   private raidCasts=0;
@@ -447,7 +733,7 @@ export class DungeonCombatRuntime {
     if(!p)p={...data,hitIds:new Set<string>()};
     else {
       p.hitIds.clear();
-      p.source=undefined;p.rune=undefined;p.shape=undefined;p.travelled=0;
+      p.source=undefined;p.seek=undefined;p.skill=undefined;p.rune=undefined;p.shape=undefined;p.travelled=0;
       Object.assign(p,data);
     }
     this.projectiles.push(p);
@@ -528,10 +814,17 @@ export class DungeonCombatRuntime {
     this.lightCanvas.height = 540;
     this.lightCtx = this.lightCanvas.getContext('2d')!;
 
+    this.attuned=resonance(char)?.id;
     this.populateMonsters();
+    if(!map.isTown&&!map.expedition&&map.grove===undefined){
+      const tactics:Record<string,number>={m_skel_shield:0,m_bone_archer:1,m_orc_shaman:2,m_void_stalker:3,m_goblin:4,m_imp:5,m_orc_war:6,m_goo_small:7,m_necro:2};
+      for(const m of this.monsters)if(m.tier!=='boss')m.tactic=tactics[m.tpl.id];
+    }
+    this.chapter=new Chronicle(this,char);
     this.expedition=new Expedition(this);
     this.training = new TownTraining(this, char);
-    if (!map.expedition) this.showBanner(map.title, map.isTown ? '整备装备、锻造符文或测试木桩秒伤' : '清剿深渊魔物，搜寻暗金光柱与远古符文', '#ffd27d');
+    if(map.grove!==undefined)this.showBanner(map.title,this.chapter.goal,'#94ebcc');
+    else if (!map.expedition) this.showBanner(map.title, map.isTown ? '整备装备、锻造符文或测试木桩秒伤' : '清剿深渊魔物，搜寻暗金光柱与远古符文', '#ffd27d');
   }
 
   public showBanner(title: string, sub: string, color = '#ffd27d') {
@@ -539,6 +832,8 @@ export class DungeonCombatRuntime {
   }
 
   public refreshStats(char: CharacterSave) {
+    this.attuned=resonance(char)?.id;
+    if(this.attuned!=='soul')this.spiritLife.length=0;
     if(this.heldRelic!==char.equipment.mainHand?.uniqueId){
       this.heldRelic=char.equipment.mainHand?.uniqueId;
       this.souls=this.raidCasts=0;this.windShot=false;
@@ -871,6 +1166,7 @@ export class DungeonCombatRuntime {
   }
 
   public resetInput() {
+    this.chargeKind=undefined;this.charging=0;
     this.keysDown.clear();
     this.pendingMoves.clear();
     this.revealLoot = false;
@@ -897,6 +1193,12 @@ export class DungeonCombatRuntime {
     this.feedback.emit('dash', this.playerX, this.playerY+9, 92, 0.29);
     this.dashTimer = 0.2;
     this.iframeTimer = 0.28;
+    this.justDashed=.135;
+    const near=(p:Point,r:number)=>Math.hypot(p.x-this.playerX,p.y-this.playerY)<=r&&this.clearPath(p.x,p.y,this.playerX,this.playerY);
+    if(this.monsters.some(m=>{
+      const p=m.windup??m.telegraph;
+      return m.hp>0&&p&&p.timer<=.135&&(!m.telegraph||m.telegraph.kind==='slam')&&near(p,p.radius);
+    }))this.perfect();
     const { mx, my } = this.getMoveVector();
     const angle = mx !== 0 || my !== 0 ? Math.atan2(my, mx) : this.aimAngle;
     this.dashVx = Math.cos(angle) * 490;
@@ -911,6 +1213,8 @@ export class DungeonCombatRuntime {
     if (!prop || prop.opened || prop.broken || Math.hypot(prop.x - this.playerX, prop.y - this.playerY) > 120 ||
         !this.clearPath(this.playerX, this.playerY, prop.x, prop.y)) return false;
 
+    if(prop.id==='workshop'){this.openBook?.();return true}
+    if(this.chapter.interact(prop))return true;
     if(this.expedition.interact(prop,char))return true;
     if (prop.kind === 'npc_blacksmith') {
       this.onOpenNpcPanel('blacksmith');
@@ -1137,6 +1441,9 @@ export class DungeonCombatRuntime {
       const strike=()=>this.executeSkillBehavior(skill, activeRune?.specialTag, element, angle, targetWorldX, targetWorldY, skillLvlMult * runeDmgMult, radiusMult, activeRune?.projBonus ?? 0, char);
       this.lastArt={skill,time:this.totalTime,angle,hand,color:element==='physical'?styles[hand].color:ELEMENT_COLORS[element]};
       strike();
+      if(basic(skill)&&hand==='staff')this.focus=Math.min(3,this.focus+1);
+      if(this.attuned==='flame'&&skillId==='ar_fireball'&&++this.fireballs%3===0)strike();
+      if(this.attuned==='rain'&&skillId==='sr_multishot')this.spawnPlayerProjectiles(angle,3,610,7,element,.8,1,0,0,'#fcba65',false,this.playerX,this.playerY,'arrow');
       const run=this.expedition;
       if(run.has(5)&&['melee_arc','projectile','chain_arc','slam_aoe','self_nova','target_rain','beam_ray'].includes(skill.behavior)&&Math.random()<.35)strike();
       if(run.has(0))this.spawnPlayerProjectiles(angle,2,560,6,'physical',.48,1,0,0,'#fff7a3',false,this.playerX,this.playerY,'arrow');
@@ -1446,7 +1753,7 @@ export class DungeonCombatRuntime {
         this.zones.push({
           id: `zn_${this.seq++}`,
           fromPlayer: true,
-          kind: 'rain',
+          kind: 'rain',skill:this.casting,
           x: targetX,
           y: targetY,
           radius: rad,
@@ -1602,7 +1909,7 @@ export class DungeonCombatRuntime {
       this.launch({
         id: `prj_${this.seq++}`,
         fromPlayer: true,
-        x:originX,y:originY,rune:this.castRune,shape,
+        x:originX,y:originY,rune:this.castRune,shape,skill:this.casting,
         vx: Math.cos(ang) * speed,
         vy: Math.sin(ang) * speed,
         radius,
@@ -1709,7 +2016,8 @@ export class DungeonCombatRuntime {
     element: ElementType,
     char: CharacterSave,
     isProc = false,
-    rune = isProc ? undefined : this.castRune
+    rune = isProc ? undefined : this.castRune,
+    skill = isProc ? undefined : this.casting
   ) {
     if (this.expedition.paused||m.hp <= 0 || this.hp <= 0) return;
 
@@ -1734,6 +2042,11 @@ export class DungeonCombatRuntime {
     }
     dmg = Math.max(1, Math.round(dmg * (1 - reduction)));
 
+    if(!isProc){
+      if(m.cover?.brace&&m.cover.hp>0&&Math.hypot(m.x-m.cover.x,m.y-m.cover.y)<110)dmg=Math.max(1,Math.round(dmg*.72));
+      dmg=this.react(m,char,element,dmg,skill);
+      if(m.hp<=0)return;
+    }
     // Shocked enemies take +25% amplified damage!
     if (m.shockTimer > 0) dmg = Math.round(dmg * 1.25);
 
@@ -1915,6 +2228,9 @@ export class DungeonCombatRuntime {
     if (this.stats.manaOnKill > 0) this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.manaOnKill);
 
     if(this.heldRelic==='exp_sc_1')this.souls=Math.min(5,this.souls+1);
+    if(weapon(char)==='scythe')this.focus=Math.min(5,this.focus+1);
+    if(this.attuned==='soul'){if(this.spiritLife.length>=3)this.spiritLife.shift();this.spiritLife.push(this.totalTime+12)}
+    this.chapter.killed(m);
     this.expedition.killed(m,char);
     if(this.map.expedition)return; // expedition drops are settled only by the mode
     // Cursed chest kill counter
@@ -2347,7 +2663,18 @@ export class DungeonCombatRuntime {
   }
 
   private damagePlayer(rawIncoming: number, element: ElementType, char: CharacterSave, attacker?: MonsterEntity) {
-    if (this.expedition.paused||this.iframeTimer > 0 || this.hp <= 0) return;
+    if (this.expedition.paused||this.hp<=0)return;
+    if(this.iframeTimer>0){if(attacker&&rawIncoming>0)this.perfect();return}
+    if(this.blockTime>0&&attacker&&hasShield(char.equipment.offHand)){
+      this.blockTime=0;
+      this.addFloatingText(this.playerX,this.playerY-35,'弹反','#91d8ff',1.12);
+      if(this.attuned==='guard')this.shield=Math.max(this.shield,this.stats.maxHp*.15);
+      this.iframeTimer=.18;
+      if(attacker.hp>0&&this.clearPath(this.playerX,this.playerY,attacker.x,attacker.y)){
+        this.applyDamageToMonster(attacker,Math.round(rawIncoming+this.stats.sheetDps*.65),false,'physical',char,true);
+      }
+      return;
+    }
 
     // Evasion & Block rolls
     if (element === 'physical' && Math.random() < this.stats.evadeChance) {
@@ -2424,7 +2751,7 @@ export class DungeonCombatRuntime {
       finalDmg -= paid;
     }
     if (finalDmg > 0) {
-      this.expedition.injured=true;
+      this.expedition.injured=true;this.chapter.hurt=true;
       this.hp -= finalDmg;
       soundEngine.playPlayerHurt();
       this.shakeMag = Math.max(this.shakeMag, 5);
@@ -2481,6 +2808,7 @@ export class DungeonCombatRuntime {
   public update(dt: number, char: CharacterSave, canvasW: number, canvasH: number) {
     if (char.dead||this.expedition.paused) return;
     let clampedDt = Math.max(0, Math.min(0.05, dt));
+    if(this.tempo>0){this.tempo=Math.max(0,this.tempo-clampedDt);clampedDt*=.42}
     if (this.hitstopTimer > 0) {
       const pause = Math.min(clampedDt, this.hitstopTimer);
       this.hitstopTimer -= pause;
@@ -2498,6 +2826,8 @@ export class DungeonCombatRuntime {
       if(target)this.spawnPlayerProjectiles(Math.atan2(target.y-this.playerY,target.x-this.playerX),allies,470,9,'chaos',.75,1,0,26,'#83ffdb',false,this.playerX,this.playerY,'orb');
     }
 
+    this.chapter.tick(clampedDt,char);
+    this.tickArt(clampedDt,char);
     this.feedback.tick(clampedDt);
     this.training.tick(clampedDt);
     if (this.destination) this.updateRoute();
@@ -2595,8 +2925,8 @@ export class DungeonCombatRuntime {
     // Environmental hazard tile tick
     const ptx = Math.floor(this.playerX / TILE_SIZE);
     const pty = Math.floor(this.playerY / TILE_SIZE);
-    if (this.map.tiles[pty]?.[ptx] === 'hazard' && Math.random() < clampedDt * 2.5) {
-      const hazElem: ElementType = this.map.biome === 'magma' ? 'fire' : this.map.biome === 'glacier' ? 'cold' : 'poison';
+    if (this.map.tiles[pty]?.[ptx] === 'hazard' && !(this.map.grove===2&&this.chapter.progress.step>=3) && Math.random() < clampedDt * 2.5) {
+      const hazElem: ElementType = this.map.grove===2?'lightning':this.map.biome === 'magma' ? 'fire' : this.map.biome === 'glacier' ? 'cold' : 'poison';
       this.damagePlayer(Math.round(8 + this.map.monsterLevel * 1.8), hazElem, char);
     }
 
@@ -2726,6 +3056,10 @@ export class DungeonCombatRuntime {
     for (const m of this.monsters) {
       if (this.hp <= 0) break;
       if (m.hp <= 0) continue;
+      if(m.wet)m.wet=Math.max(0,m.wet-dt);
+      if(m.gravity)m.gravity=Math.max(0,m.gravity-dt);
+      if(m.mark)m.mark=Math.max(0,m.mark-dt);
+      if(m.brokenFor)m.brokenFor=Math.max(0,m.brokenFor-dt);
       if (m.hitFlash > 0) m.hitFlash = Math.max(0, m.hitFlash - dt);
       if (m.shockTimer > 0) m.shockTimer = Math.max(0, m.shockTimer - dt);
       if (m.shieldActiveTimer > 0) m.shieldActiveTimer = Math.max(0, m.shieldActiveTimer - dt);
@@ -2885,7 +3219,9 @@ export class DungeonCombatRuntime {
       // Movement & Basic Attack
       const spd = m.tpl.speed * (m.affixes.includes('fast') ? 1.42 : 1) * ((m.slowUntil ?? 0) > this.totalTime ? 0.55 : 1);
       const stopDist = m.tpl.role === 'ranged' || m.tpl.role === 'caster' ? 185 : m.tpl.radius + 18;
-      if (dist > stopDist || !sight) {
+      const steering=this.steer(m,dt,dist,dx,dy,sight,spd,char);
+      if(m.hp<=0||m.windup)continue;
+      if (!steering&&(dist > stopDist || !sight)) {
         const waypoint = sight ? null : this.pathStep(m);
         const vx = waypoint ? waypoint.x - m.x : dx;
         const vy = waypoint ? waypoint.y - m.y : dy;
@@ -2931,7 +3267,8 @@ export class DungeonCombatRuntime {
   private projectileHit(p: ProjectileEntity, m: MonsterEntity, char: CharacterSave) {
     const multiplier = this.stats.activeKeystones.has('point_blank')
       ? Math.max(0.5, 1.5 - (p.travelled ?? 0) / 440) : 1;
-    this.applyDamageToMonster(m, Math.round(p.damage * multiplier), p.isCrit, p.element, char, false, p.rune);
+    const long=this.attuned==='sniper'&&p.shape==='arrow'&&(p.travelled??0)>230;
+    this.applyDamageToMonster(m, Math.round(p.damage * multiplier*(long?1.45:1)), p.isCrit, p.element, char, false, p.rune,p.skill);
   }
 
   private updateProjectiles(dt: number, char: CharacterSave) {
@@ -2957,6 +3294,10 @@ export class DungeonCombatRuntime {
     return this.indexed&&this.indexed===this.monsters.length?this.bodies.query(p.x,p.y,r,out):this.monsters;
   }
   private stepProjectile(p: ProjectileEntity, dt: number, char: CharacterSave) {
+      if(p.seek&&p.seek.hp>0){
+        const a=Math.atan2(p.seek.y-p.y,p.seek.x-p.x),speed=Math.hypot(p.vx,p.vy);
+        p.vx=Math.cos(a)*speed;p.vy=Math.sin(a)*speed;
+      }
       const nx = p.x + p.vx * dt, ny = p.y + p.vy * dt;
       p.life -= dt;
       if (!this.isWalkable(nx, ny, 3)) {
@@ -3092,6 +3433,7 @@ export class DungeonCombatRuntime {
         for (const m of this.monsters) {
           if (m.hp <= 0 || m.tier === 'dummy') continue;
           const d = Math.hypot(m.x - z.x, m.y - z.y);
+          if(d<z.radius&&this.clearPath(m.x,m.y,z.x,z.y))m.gravity=1.2;
           if (d < z.radius && d > 12 && this.clearPath(m.x, m.y, z.x, z.y)) {
             const pull = ((z.pullStrength ?? 130) * dt) / (m.tier === 'boss' ? 3 : 1);
             const nx = m.x + ((z.x - m.x) / d) * pull;
@@ -3111,6 +3453,11 @@ export class DungeonCombatRuntime {
         if (z.fromPlayer) {
           for (const m of this.monsters) {
             if (m.hp > 0 && Math.hypot(m.x - z.x, m.y - z.y) <= z.radius + m.tpl.radius && this.clearPath(z.x, z.y, m.x, m.y)) {
+              if(z.skill==='ar_meteor'&&m.gravity){
+                m.gravity=0;this.feedback.emit('arcane',m.x,m.y,165,.35);
+                this.addFloatingText(m.x,m.y-44,'引力坍缩','#c9abff',1.12);
+                this.applyDamageToMonster(m,Math.round(z.dps*.9),false,'chaos',char,true);
+              }
               if (z.element === 'cold' && m.tier !== 'boss' && Math.random() < 0.35) m.frozenTimer = 1.1;
               if (z.rune === 'ar_bz_r3') m.slowUntil = this.totalTime + 1.5;
               this.applyDamageToMonster(m, Math.round(z.dps * tick * (1 + this.stats.rawMap.incDot / 100)),
@@ -3322,8 +3669,7 @@ export class DungeonCombatRuntime {
             }
           }
         }
-
-
+        if(this.map.grove!==undefined)paintGrove(ctx,this.map,tx,ty);
       }
     }
     return canvas;
@@ -3429,6 +3775,7 @@ export class DungeonCombatRuntime {
     // Props (Portals, Shrines, Chests, Vases, Crates, NPCs)
     this.renderProps(ctx);
     this.expedition.draw(ctx);
+    this.chapter.draw(ctx);
 
     // Ground Loot & Tall Legendary/Set/Runeword Light Pillars!
     this.renderGroundLoots(ctx);
@@ -3463,6 +3810,7 @@ export class DungeonCombatRuntime {
       drawCompass(ctx, {x:this.playerX,y:this.playerY}, next, this.totalTime);
     } else if(this.destination&&this.map.expedition)drawCompass(ctx,{x:this.playerX,y:this.playerY},this.destination,this.totalTime);
     else this.training.draw(ctx, this.totalTime);
+    this.drawTactics(ctx);
     this.renderWorldLabelsAndDamageNumbers(ctx);
     ctx.restore();
   }
@@ -3787,7 +4135,10 @@ export class DungeonCombatRuntime {
         ctx.translate(this.playerX, this.playerY - 4);
         ctx.rotate((this.swingAnim > 0 ? this.swingAngle : this.aimAngle) + swingOffset - Math.PI * 0.25);
         const size=(hand==='scythe'?41:hand==='axe'?32:hand==='dagger'?20:27)*ultScale;
-        ctx.drawImage(wImg,6,-size+4,size,size);
+        if(hand==='spear'){
+          ctx.save();ctx.rotate(Math.PI*.25);ctx.fillStyle='#ab7952';ctx.fillRect(-17,-2,67,4);
+          ctx.fillStyle='#c7f6ff';ctx.beginPath();ctx.moveTo(45,-6);ctx.lineTo(66,0);ctx.lineTo(45,6);ctx.fill();ctx.restore();
+        }else ctx.drawImage(wImg,6,-size+4,size,size);
         if(this.swingAnim>0 && (hand==='staff'||char.classId==='arcanist')){
           ctx.strokeStyle=hand==='staff'?'#ae9aff':'#b4ecff';
           ctx.globalAlpha=1-action;
