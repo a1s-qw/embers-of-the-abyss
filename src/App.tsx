@@ -1,3 +1,7 @@
+import {bootState,desktop,checkpoint,save} from './engine/desktop';
+import {preferences,updatePreferences} from './engine/preferences';
+import {monitor,GameClock,STEP,rasterScale} from './engine/performance';
+import {Archives,PerformanceReadout} from './components/ClientPanel';
 import {pin,offers,value,activity} from './engine/bounties';
 import {expeditionMap} from './engine/expedition';
 import {RunOverlay} from './components/ExpeditionPanel';
@@ -26,8 +30,7 @@ import {
   createNewCharacter,
   exportSaveCode,
   importSaveCode,
-  loadAccountState,
-  saveAccountState
+  loadAccountState
 } from './engine/saveStorage';
 import { AccountSaveState, CharacterSave, ClassId, DifficultyId, EquipmentItem } from './types/game';
 import { CraftingAndTownModal } from './components/CraftingAndTownModal';
@@ -45,7 +48,7 @@ type ActiveModal =
   | { type: 'town'; tab: NpcPanelKind };
 
 export const App: React.FC = () => {
-  const [account, setAccount] = useState<AccountSaveState>(() => loadAccountState());
+  const [account, setAccount] = useState<AccountSaveState>(() => bootState??loadAccountState());
   const [screen, setScreen] = useState<'title' | 'play'>('title');
   const [assetsReady, setAssetsReady] = useState(false);
 
@@ -68,6 +71,7 @@ export const App: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const runtimeRef = useRef<DungeonCombatRuntime | null>(null);
+  const priorStats=useRef<CharacterSave|null>(null);
   const accountRef = useRef<AccountSaveState>(account);
   const modalRef = useRef<ActiveModal>(modal);
   const imeWarnTimerRef = useRef<number | null>(null);
@@ -138,10 +142,17 @@ export const App: React.FC = () => {
   useEffect(() => {
     soundEngine.sfxEnabled = account.soundEnabled;
     soundEngine.setMusic(account.musicEnabled);
-    setSaveFailed(!saveAccountState(account));
+    save(account,setSaveFailed);
     if (runtimeRef.current) {
       const ch = account.characters.find((c) => c.id === account.activeCharId) ?? account.characters[0];
-      runtimeRef.current.refreshStats(ch);
+      const old=priorStats.current;
+      if(!old||old.id!==ch.id||old.level!==ch.level||old.equipment!==ch.equipment||
+         old.allocatedPassives!==ch.allocatedPassives||old.skillLevels!==ch.skillLevels||
+         old.allocatedStr!==ch.allocatedStr||old.allocatedInt!==ch.allocatedInt||old.allocatedDex!==ch.allocatedDex||
+         old.ascendancy!==ch.ascendancy||old.hotbar!==ch.hotbar||old.selectedSkillRunes!==ch.selectedSkillRunes){
+        runtimeRef.current.refreshStats(ch);
+      }
+      priorStats.current=ch;
       if (ch.dead) {
         resetInput();
         setModal(null);
@@ -159,6 +170,16 @@ export const App: React.FC = () => {
     }
     accountRef.current = next;
     setAccount(next);
+  };
+
+  const replace=async(imported:AccountSaveState)=>{
+    if(!window.confirm('将替换所有角色和仓库。'+(desktop?'系统会先备份当前进度。':'请先导出当前存档。')+'继续？'))return;
+    const before=accountRef.current;
+    try{await checkpoint(before)}
+    catch{setSaveFeedback('备份失败，已取消替换。');return}
+    if(before!==accountRef.current){setSaveFeedback('进度有变化，请重试。');return}
+    mutateAccount(()=>imported);
+    setSaveFeedback('已恢复角色和仓库。');
   };
 
   const loadMapIntoRuntime = (map: DungeonMap, charSnap: CharacterSave) => {
@@ -262,7 +283,9 @@ export const App: React.FC = () => {
 
   // Main 60FPS Game Loop & Input Bindings
   useEffect(() => {
-    if (screen !== 'play') return;
+    if (screen !== 'play') {runtimeRef.current=null;priorStats.current=null;return}
+    const clock=new GameClock();
+    monitor.reset();
     ensureHistoryGuard(window.history.state);
     requestAnimationFrame(() => focusGameCanvas());
 
@@ -286,6 +309,11 @@ export const App: React.FC = () => {
       }
       if (isEditableTarget(e.target)) return;
 
+      if(e.code==='F3'&&!modalRef.current){
+        e.preventDefault();
+        if(!e.repeat)updatePreferences({meter:!preferences.meter});
+        return;
+      }
       // 1. Capture movement before action hotkeys and page shortcuts.
       if (!modalRef.current && runtimeRef.current) {
         const moveKey = runtimeRef.current.pressKeyEvent(e);
@@ -491,6 +519,7 @@ export const App: React.FC = () => {
 
     // Last-resort guard against mouse gestures that try to close tab or jump to an external URL mid-session
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if(desktop)return;
       e.preventDefault();
       e.returnValue = '';
     };
@@ -499,6 +528,7 @@ export const App: React.FC = () => {
 
     const handleVisibilityChange = () => {
       if (document.hidden) resetInput();
+      clock.reset();monitor.reset();
     };
 
     window.addEventListener('keydown', handleKeyDown, { capture: true });
@@ -516,13 +546,21 @@ export const App: React.FC = () => {
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     let animId = 0;
-    let lastTs = performance.now();
+    let wasPaused=false;
     let hudTick = 0;
     let playSecAccum = 0;
 
     const frame = (now: number) => {
-      const dt = (now - lastTs) / 1000;
-      lastTs = now;
+      animId=requestAnimationFrame(frame);
+      if(document.hidden)return;
+      const paused=!!modalRef.current||!!runtimeRef.current?.expedition.paused;
+      if(paused!==wasPaused){clock.reset();monitor.reset();wasPaused=paused}
+      const frameTime=clock.advance(now,paused?15:preferences.fps);
+      if(!frameTime)return;
+      const {elapsed,steps}=frameTime;
+      const dt=elapsed/1000;
+      monitor.sync();
+      const begin=performance.now();
       const cvs = canvasRef.current;
       const rt = runtimeRef.current;
       const curAcc = accountRef.current;
@@ -530,7 +568,8 @@ export const App: React.FC = () => {
 
       if (cvs && rt) {
         const width = cvs.clientWidth, height = cvs.clientHeight;
-        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        if(!width||!height)return;
+        const dpr = rasterScale(width,height,window.devicePixelRatio||1);
         const w = Math.round(width * dpr), h = Math.round(height * dpr);
         if (cvs.width !== w || cvs.height !== h) {
           cvs.width = w;
@@ -538,7 +577,14 @@ export const App: React.FC = () => {
           if (pointer.current) positionMouse(rt, cvs, pointer.current.x, pointer.current.y);
         }
         if (!modalRef.current && !document.hidden && !curChar.dead) {
-          rt.update(dt, curChar, width, height);
+          for(let i=0;i<steps;i++){
+            if(runtimeRef.current!==rt||rt.expedition.paused||rt.hp<=0)break;
+            const latest=accountRef.current;
+            const hero=latest===curAcc?curChar:latest.characters.find(c=>c.id===latest.activeCharId)??curChar;
+            if(hero.dead)break;
+            rt.update(STEP,hero,width,height);
+          }
+          if(runtimeRef.current!==rt)return;
         }
         const ctx = cvs.getContext('2d');
         if (ctx && width && height) {
@@ -554,7 +600,7 @@ export const App: React.FC = () => {
           drawMinimap(minimapRef.current, rt);
         }
 
-        if (!modalRef.current && !document.hidden) playSecAccum += Math.min(dt, 0.25);
+        if (!paused) playSecAccum += Math.min(dt, 0.25);
         if (playSecAccum >= 10) {
           playSecAccum = 0;
           mutateAccount((prev) => ({
@@ -565,7 +611,7 @@ export const App: React.FC = () => {
           }));
         }
       }
-      animId = requestAnimationFrame(frame);
+      if(!paused)monitor.frame(elapsed,performance.now()-begin);
     };
 
     animId = requestAnimationFrame(frame);
@@ -619,7 +665,7 @@ export const App: React.FC = () => {
           <header className="title-header">
             <h1>深渊余烬：像素刷宝录</h1>
             <div className="title-subtitle">
-              EMBERS OF THE ABYSS　/　4.0 深渊远征 · 三大职业升华 × 36技能108符文 × 124分阶词缀与30符文之语 × 百级异界终局
+              EMBERS OF THE ABYSS　/　4.2 {desktop?'桌面版':'网页版'} · 深渊远征 · 三大职业升华 × 36技能108符文 × 124分阶词缀与30符文之语 × 百级异界终局
             </div>
           </header>
 
@@ -656,9 +702,10 @@ export const App: React.FC = () => {
                         <button
                           className="rpg-btn danger"
                           style={{ padding: '4px 8px', fontSize: '0.72rem' }}
-                          onClick={(e) => {
+                          onClick={async(e) => {
                             e.stopPropagation();
                         if (!window.confirm('永久删除角色「' + c.name + '」及其随身装备？')) return;
+                            try{await checkpoint(accountRef.current)}catch{setSaveFeedback('备份失败，未删除角色。');return}
                             mutateAccount((prev) => {
                               const rem = prev.characters.filter((x) => x.id !== c.id);
                               return { ...prev, characters: rem, activeCharId: prev.activeCharId === c.id ? rem[0].id : prev.activeCharId };
@@ -720,17 +767,14 @@ export const App: React.FC = () => {
                     style={{ whiteSpace: 'nowrap' }}
                     onClick={() => {
                       const imported = importSaveCode(saveCodeBox);
-                      if (imported && window.confirm('导入会替换当前所有角色及仓库。确认已备份并继续？')) {
-                      mutateAccount(() => imported);
-                        setSaveFeedback('存档导入成功！');
-                      } else {
-                        setSaveFeedback(imported ? '已取消导入' : '存档码格式无效！');
-                      }
+                      if(imported)void replace(imported);
+                      else setSaveFeedback('存档码格式无效！');
                     }}
                   >
                     导入
                   </button>
                 </div>
+                <Archives account={account} replace={replace}/>
                 {saveFeedback && <div style={{ fontSize: '0.75rem', color: '#6be88f' }}>{saveFeedback}</div>}
               {saveFailed && <div role="alert">本地存档写入失败，请导出存档备份。</div>}
               </div>
@@ -822,6 +866,7 @@ export const App: React.FC = () => {
         }
       }}
     >
+      {preferences.meter&&!modal&&runtimeRef.current&&<PerformanceReadout rt={runtimeRef.current}/>}
       <canvas
         ref={canvasRef}
         className="game-canvas"

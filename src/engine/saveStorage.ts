@@ -101,7 +101,7 @@ export function createDefaultAccountState(): AccountSaveState {
   };
 }
 
-function readAccount(parsed: AccountSaveState): AccountSaveState | null {
+export function readAccount(parsed: AccountSaveState): AccountSaveState | null {
   if (parsed?.version !== 2 || !Array.isArray(parsed.characters) || !parsed.characters.length ||
       !parsed.characters.some(c => c.id === parsed.activeCharId) ||
       !Array.isArray(parsed.sharedStash) || !Array.isArray(parsed.discoveredUniques) ||

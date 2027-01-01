@@ -23,13 +23,39 @@ jobs:
           restore-keys: windows-embers-42-
       - run: npm install --no-audit --no-fund
       - run: npm run build
-      - run: cargo build --release --manifest-path src-tauri/Cargo.toml
-      - run: cargo test --release --manifest-path src-tauri/Cargo.toml
-      - name: Record dependency lock
+      - run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+      - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
+      - name: Save portable package
+        run: python tests/package-windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Embers-4.2-win64
+          path: Embers-4.2-win64.zip
+      - name: Exercise actual WebView2 client, restart, restore
+        id: smoke
+        shell: pwsh
+        run: |
+          npm install --no-save --no-audit --no-fund playwright-core@1.55.0
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9364 --no-first-run"
+          foreach($pass in 'first','--reload'){
+            $game=Start-Process -FilePath (Resolve-Path 'src-tauri/target/release/Embers.exe').Path -WindowStyle Hidden -PassThru
+            try {
+              node tests/windows.mjs $pass
+              if ($LASTEXITCODE -ne 0) { throw "Smoke failed" }
+            } finally {
+              if (!$game.HasExited) { $game.CloseMainWindow() | Out-Null; if (!$game.WaitForExit(4000)){$game.Kill()} }
+            }
+            Start-Sleep -Seconds 2
+          }
+      - name: Transfer verified portable package and web build
+        if: always() && hashFiles('portable/manifest.json') != ''
         shell: bash
         run: |
+          cd dist
+          sha256sum index.html assets/*.js assets/*.css > checksums.txt
+          cd ..
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -f src-tauri/Cargo.lock
-          git commit -m "Record native build dependencies"
+          git add -f portable dist/index.html dist/checksums.txt dist/assets/*.js dist/assets/*.css
+          git commit -m "Package Windows and web clients"
           git push origin HEAD:refs/heads/codex/embers-42-build

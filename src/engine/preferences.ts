@@ -1,5 +1,6 @@
 export const defaults = {
   combat: 80, music: 65, ambience: 45, ui: 70,
+  fps:60, quality:2, adaptive:true, meter:false, resolution:0, gpu:true,
   shake: 65, flashes: true, detail: true, stop: true, filter: 0
 };
 export type Preferences = typeof defaults;
@@ -13,7 +14,10 @@ function readPreferences(): Preferences {
       const v = saved[k];
       if (typeof defaults[k] === 'boolean' && typeof v === 'boolean') Object.assign(prefs, { [k]: v });
       if (typeof defaults[k] === 'number' && Number.isFinite(v)) {
-        Object.assign(prefs, { [k]: Math.round(Math.min(k === 'filter' ? 2 : 100, Math.max(0, v))) });
+        if(k==='fps'&&![30,60,90,120,144].includes(v))continue;
+        if(k==='resolution'&&![0,960,1280,1600,1920,2560].includes(v))continue;
+        const max=k==='quality'?3:k==='filter'?2:k==='fps'?144:k==='resolution'?2560:100;
+        Object.assign(prefs, { [k]: Math.round(Math.min(max, Math.max(0,v))) });
       }
     }
   } catch { /* Browser storage can be disabled. */ }

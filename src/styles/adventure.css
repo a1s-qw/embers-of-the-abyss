@@ -72,3 +72,20 @@
 .game-root .quick-menu-bar button:last-child { grid-column: -2; }
 .game-root .in-town .quick-menu-bar button:last-child { grid-column: 1/-1; }
 .game-root .quick-menu-bar button:focus-visible, .mentor button:focus-visible { outline:2px solid #ffe098; }
+
+.options-panel{max-width:568px}
+.display-panel{background:#15151c;border:1px solid #564731;padding:10px 14px;margin:10px 0}
+.display-panel header{color:#dfbd87;padding:0 0 8px}
+.display-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 20px;margin-top:10px}
+.display-grid label{display:flex;align-items:center;justify-content:space-between;font-size:13px}
+.display-grid select{background:#27222b;color:#ffdc9e;border:1px solid #685339;padding:5px;min-width:102px}
+.display-panel p{margin:0}
+.perf-readout{pointer-events:none;position:absolute;z-index:15;top:8px;left:50%;transform:translateX(-50%);padding:5px 10px;background:#090c12ee;border-left:2px solid #a9dcca;font:12px/1.5 Consolas,monospace;color:#d6d6cc;white-space:nowrap}
+.perf-readout b{color:#9eeabe}
+.archives{font-size:12px;color:#d7c7b1}
+.archive-actions{display:flex;gap:5px;flex-wrap:wrap;margin:6px 0}
+.archives summary{cursor:pointer;color:#ffd486}
+.archives code{display:block;overflow-wrap:anywhere;user-select:text;margin:8px 0}
+.archives details button{display:block;margin:5px 0;width:100%;text-align:left}
+.archives p{margin:5px 0;line-height:1.5}
+@media(max-width:560px){.display-grid{grid-template-columns:1fr}}
