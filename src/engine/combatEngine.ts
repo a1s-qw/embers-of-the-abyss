@@ -801,7 +801,7 @@ export class DungeonCombatRuntime {
   public useFlask(kind: 'hp' | 'mp') {
     if (kind === 'hp') {
       if (this.hpFlasks <= 0 || this.hp >= this.stats.maxHp) return;
-      this.expedition.drank=true;this.hpFlasks--;
+      this.expedition.record({potion:1});this.expedition.drank=true;this.hpFlasks--;
       const heal = Math.round(this.stats.maxHp * 0.42 * this.stats.flaskEff);
       this.hp = Math.min(this.stats.maxHp, this.hp + heal);
       soundEngine.playPotion();
@@ -857,6 +857,7 @@ export class DungeonCombatRuntime {
   public triggerDash() {
     if (this.expedition.paused||this.frozenFor > 0 || this.dashCd > 0) return;
     this.windShot=this.heldRelic==='exp_bw_1';
+    this.expedition.dashes++;this.expedition.lastDash=this.expedition.clock;
     this.expedition.record({dash:1});
     this.dashCd = Math.max(1.1, 2.2 * (1 - this.stats.cdr * 0.5));
     this.feedback.emit('dash', this.playerX, this.playerY+9, 92, 0.29);
@@ -933,6 +934,7 @@ export class DungeonCombatRuntime {
       return true;
     }
     if (prop.kind.startsWith('shrine_') && !prop.opened) {
+      this.expedition.record({shrine:1});
       prop.opened = true;
       soundEngine.playCraft();
       if (prop.kind === 'shrine_blood') {
@@ -1073,7 +1075,7 @@ export class DungeonCombatRuntime {
     const id=char.equipment.mainHand?.uniqueId;
     this.skillCds[skill.id] = finalCd/(id==='exp_sw_1'&&skill.cooldown<=.7?1+.6*(1-this.hp/this.stats.maxHp):1);
     this.raidCasts++;
-    this.expedition.record({cast:1});
+    this.expedition.record({cast:1,basic:Number(basic(skill)),moving:Number(this.isMoving),second:Number(skill.baseCost>0)});
 
     const angle = Math.atan2(targetWorldY - this.playerY, targetWorldX - this.playerX);
     this.aimAngle = angle;
@@ -1638,6 +1640,7 @@ export class DungeonCombatRuntime {
     for (const p of this.map.props) {
       if ((p.kind === 'vase' || p.kind === 'crate') && !p.broken) {
         if (Math.hypot(p.x - cx, p.y - cy) <= radius + 16) {
+          this.expedition.record({smash:1});
           if(p.id==='wild')this.expedition.interact(p,char);
           p.broken = true;
           p.breakAnimTime = 0.25;
@@ -1671,7 +1674,7 @@ export class DungeonCombatRuntime {
     isProc = false,
     rune = isProc ? undefined : this.castRune
   ) {
-    if (m.hp <= 0 || this.hp <= 0) return;
+    if (this.expedition.paused||m.hp <= 0 || this.hp <= 0) return;
 
     if (m.shieldActiveTimer > 0 && m.tier !== 'dummy') {
       this.addFloatingText(m.x, m.y - 22, '免疫圣盾', '#fff2b2', 0.85);
@@ -1727,6 +1730,7 @@ export class DungeonCombatRuntime {
       return;
     }
 
+    if(isCrit&&!isProc)this.expedition.record({crit:1});
     if(this.heldRelic==='exp_dg_1'&&isCrit&&!isProc&&this.blinkReady<=this.totalTime){
       const a=Math.atan2(m.y-this.playerY,m.x-this.playerX);
       const x=m.x+Math.cos(a)*30,y=m.y+Math.sin(a)*30;
@@ -1880,6 +1884,7 @@ export class DungeonCombatRuntime {
       if (p.id === m.curseId && p.kind === 'cursed_chest' && p.curseTimer !== undefined && !p.opened) {
         p.curseKills = (p.curseKills ?? 0) + 1;
         if (p.curseKills >= (p.curseTargetKills ?? 12)) {
+          this.expedition.record({cursed:1,chest:1});
           p.opened = true;
           p.curseTimer = undefined;
           soundEngine.playLegendaryDrop();
@@ -2193,6 +2198,7 @@ export class DungeonCombatRuntime {
     if (loot.kind === 'gold') {
       soundEngine.playCoin();
       const amt = loot.goldAmount ?? 10;
+      this.expedition.record({gold:amt});
       this.addFloatingText(this.playerX, this.playerY - 24, `+${amt} 金币`, '#ffd859', 0.9);
       this.groundLoots.splice(idx, 1);
       this.onMutateAccount((prev) => ({
@@ -2222,6 +2228,7 @@ export class DungeonCombatRuntime {
       soundEngine.playCoin();
       const cid = loot.currencyId;
       const amt = loot.currencyAmount ?? 1;
+      this.expedition.record({currency:amt});
       this.addFloatingText(this.playerX, this.playerY - 28, `+${amt} ${CURRENCY_DEFS[cid].name}`, CURRENCY_DEFS[cid].color, 1.0);
       this.groundLoots.splice(idx, 1);
       this.onMutateAccount((prev) => ({
@@ -2246,6 +2253,7 @@ export class DungeonCombatRuntime {
     if (loot.kind === 'socketable' && loot.socketable) {
       soundEngine.playRuneDrop();
       const sock = loot.socketable;
+      this.expedition.record({socket:1});
       this.addFloatingText(this.playerX, this.playerY - 28, `拾取 ${sock.name}`, '#ffa64d', 1.05);
       this.groundLoots.splice(idx, 1);
       this.onMutateAccount((prev) => ({
@@ -2287,6 +2295,7 @@ export class DungeonCombatRuntime {
         };
       });
       if (picked) {
+        this.expedition.record({equip:1});
         if (loot.id === TRAINING_LOOT) this.training.claimed();
         if (['legendary','set','runeword'].includes(eq.rarity)) this.feedback.emit('gold', loot.x, loot.y, 122, 0.52);
         soundEngine.playCoin();
@@ -3579,7 +3588,7 @@ export class DungeonCombatRuntime {
 
       // Draw animated monster sheet OR 32x32 DCSS sprite
       const scale = m.affixes.includes('juggernaut') ? 1.25 : 1;
-      const size = (m.tier === 'boss' ? 68 : 44) * scale;
+      const size = (m.tier === 'boss' ? this.map.expedition==='world'?98:68 : 44) * scale;
       ctx.save();
       ctx.translate(m.x, m.y);
       if (m.hitFlash > 0) ctx.rotate((m.x > this.playerX ? 1 : -1) * m.hitFlash * 0.95);

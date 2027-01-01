@@ -14,7 +14,7 @@ export function ExpeditionPanel({c,town,embark}:Hero&{town:boolean;embark:(key:M
   const [mode,select]=useState<Mode>('tower');
   const [title,hint,reward,portrait]=modes[mode];
   return <>
-    <p>按角色等级生成敌人。远征独立结算，不消耗门票。离开即结束本局。{c.hardcore&&<b>专家角色死亡仍会永久陨落。</b>}</p>
+    <p>按角色等级生成敌人。远征不消耗门票，直接结算装备和材料，不提供主线经验。离开即结束本局。{c.hardcore&&<b>专家角色死亡仍会永久陨落。</b>}</p>
     <div className="exp-layout">
       <div className="exp-list">{modeKeys.map((k,i)=><button key={k} aria-pressed={mode===k} onClick={()=>select(k)}>
         <small>0{i+1}</small> {modes[k][0]}</button>)}</div>

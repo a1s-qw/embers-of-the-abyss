@@ -30,7 +30,7 @@ export function startStep(c: CharacterSave) {
 export type Point = { x: number; y: number };
 export type Destination = Point & { label: string };
 
-// Route only through surveyed terrain. Keep unrevealed chambers and loot secret.
+// Campaign maps require surveyed ground. Expedition objectives have a marked trail.
 export function chartRoute(map: DungeonMap, from: Point, to: Point): Point[] {
   const {width: w, height: h, tileSize: s} = map;
   const tile = (p: Point) => Math.floor(p.y / s) * w + Math.floor(p.x / s);
@@ -41,7 +41,7 @@ export function chartRoute(map: DungeonMap, from: Point, to: Point): Point[] {
   for (let head = 0; head < queue.length && prev[goal] === -1; ++head) {
     const at = queue[head], x = at % w, y = Math.floor(at / w);
     for (const [nx, ny] of [[x-1,y],[x+1,y],[x,y-1],[x,y+1]]) {
-      if (!map.visibility[ny]?.[nx] || !['floor','hazard'].includes(map.tiles[ny][nx])) continue;
+      if ((!map.expedition&&!map.visibility[ny]?.[nx]) || !['floor','hazard'].includes(map.tiles[ny]?.[nx])) continue;
       const n = ny * w + nx;
       if (prev[n] !== -1) continue;
       prev[n] = at;

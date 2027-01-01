@@ -1,3 +1,4 @@
+import {SKILL_MAP} from '../data/skillsData';
 import type {AccountSaveState,CharacterSave,ContractPeriod,EquipmentItem,Sigil,EquipSlot} from '../types/game';
 import {ITEM_SETS,ritualReward,generateEquipment,rollAffixesForRarity,ALL_RUNES} from '../data/affixesAndLoot';
 import {active,periods,commit,grant,rituals,seals} from './contracts';
@@ -5,12 +6,18 @@ import {BAG_CAPACITY} from './adventure';
 
 // One offer per play style. Targets scale on assignment and remain fixed through level-ups.
 const pools = [
-  [['kills','野外清剿',10,18,30],['salvaged','分解装备',2,4,6],['elite','击败精英',2,4,6],['chest','开启野外宝箱',1,2,3]],
-  [['tower','攀登塔层',1,3,5],['wave','水晶守卫波次',1,2,3],['duel','车轮战胜场',1,2,3],['boon','选择塔内祝福',1,2,4]],
-  [['clue','搜查通缉线索',1,2,3],['seal','启动遗迹机关',1,2,3],['cargo','撤出战利品',1,2,3],['event','完成野外奇遇',1,2,3]],
-  [['bosses','讨伐首领',1,2,3],['world','战胜轮值首领',1,2,3],['hunt','追猎悬赏目标',1,2,3],['rift','限时秘境通关',1,2,3]],
-  [['flawless','无伤击败首领',1,2,3],['sober','不喝药完成远征关卡',1,2,3],['chain','10 秒内连续击杀',3,5,8],['dash','战斗中闪避',3,6,10]],
-  [['ruin','解锁遗迹宝库',1,2,3],['escape','成功带货撤离',1,2,3],['defend','守住水晶',1,2,3],['cast','野外释放技能',12,25,40]]
+  [['kills','击败野外或远征敌人',10,18,30],['salvaged','分解装备',2,4,6],['elite','击败精英',2,4,6],['chest','开启野外宝箱',1,2,3],
+    ['smash','击碎地牢容器',4,6,9],['gold','拾取金币',75,105,165],['equip','拾取地面装备',2,3,5],['socket','拾取符文或宝石',1,2,3],['currency','拾取打造通货',1,2,3],['shrine','激活野外神坛',1,2,3]],
+  [['tower','攀登塔层',1,3,5],['wave','水晶守卫波次',1,2,3],['duel','车轮战胜场',1,2,3],['boon','选择塔内祝福',1,2,4],
+    ['towerKill','清除塔内敌人',4,6,9],['towerBoss','击败第五层守卫',1,2,3],['intact','单波保护水晶零损失',1,2,3],['guardKill','拦截碎晶者',4,6,9],['duelFull','通过整场车轮战',1,2,3],['towerFast','30秒内完成单层',1,2,3]],
+  [['clue','搜查通缉线索',1,2,3],['seal','启动遗迹机关',1,2,3],['cargo','撤出战利品',1,2,3],['event','完成野外奇遇',1,2,3],
+    ['forge','工坊重铸黄装',1,2,3],['cursed','完成诅咒宝箱试炼',1,2,3],['key','撤离区获取钥匙',1,2,3],['locked','带出封锁箱装备',1,2,3],['cleanRuin','遗迹机关顺序全对通关',1,2,3],['stalker','击败撤离区追猎者',1,2,3]],
+  [['bosses','讨伐首领',1,2,3],['world','战胜轮值首领',1,2,3],['hunt','追猎悬赏目标',1,2,3],['rift','限时秘境通关',1,2,3],
+    ['quickBoss','入场60秒内讨伐首领',1,2,3],['healthyBoss','过半血量击败首领',1,2,3],['ritual','完成契印讨伐',1,2,3],['huntFast','90秒内完成追猎',1,2,3],['crystal','守卫结束剩余八成水晶',1,2,3],['riftFast','秘境剩余45秒通关',1,2,3]],
+  [['flawless','无伤击败首领',1,2,3],['sober','不喝药完成远征关卡',1,2,3],['chain','10 秒内连续击杀',3,5,8],['dash','野外闪避',3,6,10],
+    ['dashKill','闪避后3秒内击杀',2,3,5],['full','满血击杀',3,5,7],['low','半血以下击杀',1,2,3],['basic','野外使用基础攻击',8,12,18],['second','野外释放耗能技能',4,6,9],['crit','野外暴击命中',3,5,7]],
+  [['ruin','解锁遗迹宝库',1,2,3],['escape','成功带货撤离',1,2,3],['defend','守住水晶',1,2,3],['cast','野外释放技能',12,25,40],
+    ['moving','移动中施放技能',5,7,11],['killsAfter','进入地图30秒内击杀',4,6,9],['alone','无援军完成塔层',1,2,3],['potion','在野外饮用生命药剂',1,2,3],['exitFast','90秒内成功带货撤离',1,2,3],['noDash','不闪避完成一轮远征',1,2,3]]
 ] as const;
 export const catalog=pools.flatMap((rows,group)=>rows.flatMap(([goal,title,...targets])=>targets.map((target,tier)=>({
   id:'daily-'+goal+'-'+tier,group,goal,title,target,tier
@@ -32,12 +39,18 @@ function hash(s:string){
   for(const ch of s) h=Math.imul(h^ch.charCodeAt(0),16777619);
   return h>>>0;
 }
+function eligible(c:CharacterSave,j:Offer){
+  if(c.level<5&&['flawless','world','forge','towerBoss','ritual','duelFull','low','second','riftFast','cursed','crystal','locked','cleanRuin'].includes(j.goal))return false;
+  if(j.goal==='low'&&c.hardcore)return false;
+  if(j.goal==='second'&&!c.hotbar.some(id=>(SKILL_MAP[id]?.baseCost??0)>0))return false;
+  return true;
+}
 export function offers(c:CharacterSave,p=periods(c).day){
   return pools.map((_,i)=>{
     const old=catalog.find(t=>t.group===i&&t.id===p.offers?.[i]);
     if(old)return old;
     const pool=catalog.filter(t=>t.group===i&&t.tier<=Math.min(2,Math.floor(c.level/12))&&
-      (c.level>=5||!['flawless','world'].includes(t.goal)));
+      eligible(c,t));
     return pool[hash(c.id+'/'+p.key+'/'+i)%pool.length];
   });
 }
@@ -56,7 +69,7 @@ export function take(a:AccountSaveState,id:string,swap=false,now=Date.now()){
     const n=day.swaps??0;
     if(n>=2)return a;
     const pool=catalog.filter(t=>t.tier===j.tier&&t.group===j.group&&t.goal!==j.goal&&
-      (c.level>=5||!['flawless','world'].includes(t.goal)));
+      eligible(c,t));
     ids[j.group]=pool[hash(c.id+'-'+day.key+'-'+n)%pool.length].id;
     return commit(a,{...c,contracts:{...p,day:{...day,offers:ids,swaps:n+1}}});
   }

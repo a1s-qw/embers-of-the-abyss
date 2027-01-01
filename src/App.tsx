@@ -152,7 +152,11 @@ export const App: React.FC = () => {
 
   const mutateAccount = (mutator: (prev: AccountSaveState) => AccountSaveState) => {
     // Resolve pickups synchronously. React may defer or replay functional updaters.
-    const next = mutator(accountRef.current);
+    let next = mutator(accountRef.current);
+    const selected=next.characters.find(c=>c.id===next.activeCharId);
+    if(selected&&selected.contracts&&!periods(selected).day.offers){
+      next={...next,characters:next.characters.map(c=>c===selected?pin(c):c)};
+    }
     accountRef.current = next;
     setAccount(next);
   };
@@ -796,6 +800,7 @@ export const App: React.FC = () => {
     );
   }
 
+  const canLeave=()=>!runtimeRef.current?.map.expedition||window.confirm('退出本局？未撤出的临时货物和本局祝福会消失。');
   const ledger=periods(activeChar);
   const available=jobs.filter(j=>j.period==='week'&&ready(ledger.week,j)).length+(activeChar.uncollected?.length??0)
     +offers(activeChar,ledger.day).filter(j=>value(ledger.day,j)>=j.target&&!ledger.day.claimed.includes(j.id)).length
@@ -964,7 +969,8 @@ export const App: React.FC = () => {
                 {hud.bossBar.hp.toLocaleString()} / {hud.bossBar.maxHp.toLocaleString()}
               </span>
             </div>
-            <div className="boss-hp-track">
+            <div className="boss-hp-track" style={{position:'relative'}}>
+              {runtimeRef.current?.map.expedition==='world'&&[15,40,70].map(n=><i key={n} style={{position:'absolute',left:n+'%',top:0,bottom:0,width:2,background:'#ffdf9a',boxShadow:'0 0 4px #201010',zIndex:1}}/>)}
               <div className="boss-hp-fill" style={{ width: `${(hud.bossBar.hp / Math.max(1, hud.bossBar.maxHp)) * 100}%` }} />
             </div>
             {hud.bossBar.affixes.length > 0 && (
@@ -1031,7 +1037,7 @@ export const App: React.FC = () => {
               className="menu-btn"
               style={{ color: '#7dc8ff' }}
               onClick={() => {
-                if(!runtimeRef.current?.map.expedition||window.confirm('退出本局？未撤出的临时货物和本局祝福会消失。'))
+                if(canLeave())
                   loadMapIntoRuntime(generateTownMap(currentDiff), activeChar)
               }}
             >
@@ -1056,7 +1062,7 @@ export const App: React.FC = () => {
           >
             {account.musicEnabled ? '🎵开' : '🎵关'}
           </button>
-          <button className="menu-btn" onClick={() => setScreen('title')}>
+          <button className="menu-btn" onClick={() => {if(canLeave())setScreen('title')}}>
             角色选单
           </button>
         </div>
@@ -1242,12 +1248,14 @@ export const App: React.FC = () => {
           currentDifficulty={currentDiff}
           onMutateAccount={mutateAccount}
           onTravelCampaign={(diff, gf) => {
+            if(!canLeave())return;
             if (runtimeRef.current?.map.isTown && runtimeRef.current.training.step !== GUIDE_DONE)
               runtimeRef.current.training.go(GUIDE_DONE);
             setModal(null);
             loadMapIntoRuntime(generateDungeonMap({ difficulty: diff, globalFloor: gf }), activeChar);
           }}
           onLaunchAtlasMap={(mapStone) => {
+            if(!canLeave())return;
             if (!mapStone.isMapStone || !mapStone.mapTier || mapStone.mapTier > activeChar.highestAtlasTier ||
                 !activeChar.inventory.some(i => i.uid === mapStone.uid)) return;
             mutateAccount((prev) => ({
@@ -1275,6 +1283,7 @@ export const App: React.FC = () => {
             );
           }}
           onLaunchPinnacleBoss={() => {
+            if(!canLeave())return;
             if (activeChar.highestAtlasTier < 16 || Object.values(account.apostleKeys).some(n => n < 1)) return;
             mutateAccount((prev) => ({
               ...prev,

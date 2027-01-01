@@ -76,6 +76,12 @@ export const encounters=[
 export class Expedition {
   mode?:Mode;
   stage=1;
+  roundStart=0;
+  startCrystal=100;
+  mistakes=0;
+  lockedCargo=0;
+  lastDash=-Infinity;
+  dashes=0;
   clock=0;
   outcome='';
   won=false;
@@ -189,6 +195,7 @@ export class Expedition {
   private round(){
     const g=this.g,n=this.stage;
     this.nextWave=0;this.injured=false;this.drank=false;
+    this.roundStart=this.clock;this.startCrystal=this.crystal;this.dashes=0;
     g.projectiles=[];g.zones=[];g.monsters=[];g.resetInput();
     if(this.mode==='world')this.boss(g.map.act,12,worldNames[this.rotation],{x:900,y:700});
     else if(this.mode==='duel'||(this.mode==='tower'&&n%5===0)){
@@ -233,6 +240,24 @@ export class Expedition {
     const done=mode!=='tower'&&(!['guard','duel'].includes(mode)||stage===3);
     const score:Record<string,number>={[mode==='guard'?'wave':mode]:1};
     if(!this.drank)score.sober=1;
+    if(!this.dashes)score.noDash=1;
+    if(mode==='tower'){
+      if(!this.spirits)score.alone=1;
+      if(this.clock-this.roundStart<=30)score.towerFast=1;
+      if(stage===5)score.towerBoss=1;
+    }
+    if(mode==='escape'){
+      if(this.clock<=90)score.exitFast=1;
+      score.locked=this.lockedCargo;
+    }
+    if(mode==='guard'){
+      if(this.startCrystal===this.crystal)score.intact=1;
+      if(done&&this.crystal>=80)score.crystal=1;
+    }
+    if(mode==='duel'&&done)score.duelFull=1;
+    if(mode==='hunt'&&this.clock<=90)score.huntFast=1;
+    if(mode==='rift'&&this.clock<=105)score.riftFast=1;
+    if(mode==='ruin'&&this.mistakes===0)score.cleanRuin=1;
     if(mode==='escape')score.cargo=this.cargo.length;
     if(mode==='guard'&&done)score.defend=1;
     if(done||mode==='tower')score.win=1;
@@ -253,7 +278,10 @@ export class Expedition {
       const gold=done?160:40;
       this.reward=[gold+' 金币',dust+' 魔尘',badges?badges+' 徽章':'',...items.map(i=>i.name),
         mode==='ruin'||mode==='guard'&&done?'镶嵌物 ×2':''].filter(Boolean).join(' · ');
-      return commit(a,pack({...c,gold:c.gold+gold,badges:(c.badges??0)+badges},items),dust);
+      const paid=commit(a,pack({...c,gold:c.gold+gold,badges:(c.badges??0)+badges},items),dust);
+      if(mode!=='rift')return paid;
+      this.reward+=' · 混沌石 ×1';
+      return {...paid,currencies:{...paid.currencies,chaos:(paid.currencies.chaos??0)+1}};
     });
     this.cargo=[];
     if(done){this.finish('远征完成',true);soundEngine.playLegendaryDrop()}
@@ -296,6 +324,7 @@ export class Expedition {
         if(this.event===1)this.eventUntil=this.clock+12;
         for(const m of this.eventGroup){
           m.name=this.event===1?'宝藏哥布林':this.event===4?'裂隙守军':'堕落猎人';
+          if(this.event===1)m.tpl={...m.tpl,animKey:'goblin'};
           if(this.event===7){m.affixes=['fast','arcane'];m.tier='rare'}
         }
         g.showBanner(encounters[this.event][0],this.status);return true;
@@ -318,14 +347,14 @@ export class Expedition {
     if(p.id.startsWith('cargo')){
       const depth=+p.id.slice(5);
       if(depth>=3&&!this.keys){g.showBanner('宝箱上锁','击杀精英或守卫获取钥匙');return true}
-      if(depth>=3)this.keys--;
+      if(depth>=3){this.keys--;this.lockedCargo++}
       const item=depth===6?relic(c):generateEquipment({classId:c.classId,iLvl:c.level,magicFind:0,forceRarity:depth>=3?'legendary':'rare'});
       this.cargo.push(item);
       g.showBanner('临时背囊 · '+item.name,'继续搜刮，或点击「指向出口」回蓝门撤离');
     }
     if(p.id.startsWith('step')){
       if(this.mode==='ruin'&&p.label!==this.sequence[this.steps]+'之机关'){
-        g.showBanner('机关未响应','下一枚 · '+this.sequence[this.steps]);return true;
+        this.mistakes++;g.showBanner('机关未响应','下一枚 · '+this.sequence[this.steps]);return true;
       }
       this.steps++;this.record({[this.mode==='hunt'?'clue':'seal']:1});
       if(this.mode==='hunt'&&this.steps===3){
@@ -348,6 +377,17 @@ export class Expedition {
     const metrics:Record<string,number>={chain:this.chain.length};
     if(m.tier!=='normal')metrics.elite=1;
     if(boss&&!this.injured)metrics.flawless=1;
+    if(this.g.hp>=this.g.stats.maxHp)metrics.full=1;
+    if(this.g.hp<this.g.stats.maxHp*.5)metrics.low=1;
+    if(this.clock-this.lastDash<=3)metrics.dashKill=1;
+    if(this.clock<=30)metrics.killsAfter=1;
+    if(this.mode==='tower')metrics.towerKill=1;
+    if(this.mode==='guard')metrics.guardKill=1;
+    if(m.name==='追猎者')metrics.stalker=1;
+    if(this.mode==='escape'&&m.tier!=='normal')metrics.key=1;
+    if(boss&&this.g.map.ritual)metrics.ritual=1;
+    if(boss&&this.clock<=60)metrics.quickBoss=1;
+    if(boss&&this.g.hp>this.g.stats.maxHp*.5)metrics.healthyBoss=1;
     if(this.has(6))this.g.hp=Math.min(this.g.stats.maxHp,this.g.hp+Math.ceil(this.g.stats.maxHp*.06));
     if(this.has(4))this.spirits=Math.min(3,this.spirits+1);
     if(this.eventGroup.includes(m)&&this.eventGroup.every(x=>x.hp<=0)){
@@ -404,7 +444,7 @@ export class Expedition {
       this.phase=next;this.nextBlast=this.clock+.7;
       g.showBanner(boss.name,this.status,'#ff9864');
       this.wave(boss.x,boss.y,2);
-      g.shakeMag=7;soundEngine.warning(0);
+      g.shakeMag=7;soundEngine.phase(next);
     }
     if(this.clock>=this.nextBlast){
       this.nextBlast=this.clock+[4,3.4,2.6,1.6][next];
@@ -430,6 +470,20 @@ export class Expedition {
     return true;
   }
   draw(ctx:CanvasRenderingContext2D){
+    if(this.mode==='world'){
+      const boss=this.g.monsters.find(m=>m.tier==='boss'&&m.hp>0);
+      if(!boss)return;
+      ctx.save();ctx.translate(boss.x,boss.y);
+      ctx.strokeStyle=rituals[seals[this.rotation]].color;
+      ctx.shadowColor=ctx.strokeStyle;ctx.shadowBlur=7;
+      ctx.scale(1,.56);ctx.rotate(this.clock*(.5+.25*this.phase));
+      const r=55+Math.max(0,1-this.clock/1.2)*155;
+      for(let i=0;i<8;i++){
+        ctx.rotate(Math.PI/4);ctx.beginPath();ctx.arc(0,0,r,0,.55);ctx.stroke();
+        ctx.beginPath();ctx.moveTo(r-5,0);ctx.lineTo(r+9,0);ctx.stroke();
+      }
+      ctx.restore();return;
+    }
     if(this.mode!=='guard')return;
     ctx.save();ctx.translate(this.point.x,this.point.y);
     ctx.strokeStyle='#9deaff';ctx.shadowColor='#5cc1ff';ctx.shadowBlur=14;

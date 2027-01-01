@@ -79,6 +79,10 @@ class RetroAudioEngine {
   }
 
   public menu() { this.sample('menu', ['bookOpen', 'metalClick'], 0.32, 90, 0, 'ui'); }
+  public phase(stage:number) {
+    this.sample('raid-bell',['impactBell_heavy_000'],.58,540);
+    this.sample('raid-fall',stage===1?['drawKnife1']:stage===2?['impactGlass_light_000']:['impactMetal_heavy_000'],.8,500);
+  }
   public warning(offset: number) { this.sample('warn', ['drawKnife1'], 0.72, 420, offset); }
   public footstep() { this.sample('step', ['impactSoft_medium_000', 'cloth1'], 0.14, 315, 0, 'ambience'); }
   public breakProp(wood: boolean, offset: number) {

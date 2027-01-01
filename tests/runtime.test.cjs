@@ -703,12 +703,13 @@ function enter(mode){
   const kill=()=>rt.monsters.slice().filter(m=>m.hp>0).forEach(m=>rt.handleMonsterDeath(m,state.current()));
   return {...state,rt,e:rt.expedition,use,kill};
 }
-test('72 daily targets, six distinct offers, swap caps, per-day unique rewards and weekly choice',()=>{
+test('60 daily goals at three tiers, six distinct offers, swap caps, per-day unique rewards and weekly choice',()=>{
   const now=Date.parse('2027-01-03T15:59:59Z');
   let a=createDefaultAccountState();
   const hero=()=>a.characters[0];
-  assert.equal(bounties.catalog.length,72);
-  assert.equal(new Set(bounties.catalog.map(j=>j.id)).size,72);
+  assert.equal(new Set(bounties.catalog.map(j=>j.goal)).size,60);
+  assert.equal(bounties.catalog.length,180);
+  assert.equal(new Set(bounties.catalog.map(j=>j.id)).size,180);
   a.characters[0]=bounties.pin(hero(),now);
   const offers=()=>bounties.offers(hero(),guild.periods(hero(),now).day);
   assert.equal(new Set(offers().map(j=>j.goal)).size,6);
@@ -816,5 +817,64 @@ test('all relics forge with the indicated base, respect price and survive save r
     assert.equal(hero.badges,0);
     assert.equal(item.baseId,bounties.relics[i][0]);
     assert.ok(item.locked&&item.uniquePowerText);
+  }
+});
+
+test('extraction honors a full inventory, overflow can be collected once, every objective has a walkable route',()=>{
+  for(const mode of ['escape','ruin','hunt','rift']){
+    const {rt,e,c,current,use}=enter(mode);
+    assert.ok(rt.route.length>0,mode);
+    assert.ok(rt.route.every(p=>rt.isWalkable(p.x,p.y,1)));
+    if(mode!=='escape')continue;
+    c.inventory=Array.from({length:40},()=>gear('bw_1'));
+    use(rt.map.props.find(p=>p.id==='cargo0'));
+    const item=e.cargo[0].uid;
+    use(rt.map.props.find(p=>p.kind==='portal_town'));
+    assert.equal(current().uncollected[0].uid,item);
+    const hero=current();
+    hero.inventory.pop();
+    const a={...createDefaultAccountState(),characters:[hero],activeCharId:hero.id};
+    const b=guild.collect(a);
+    assert.equal(b.characters[0].inventory.at(-1).uid,item);
+    assert.equal(b.characters[0].inventory.at(-1).locked,true);
+    assert.equal(guild.collect(b),b);
+  }
+});
+test('reforge preserves the original item identity and sockets and refuses locked equipment',()=>{
+  const a=createDefaultAccountState(),c=a.characters[0];
+  const i=generateEquipment({iLvl:35,classId:c.classId,forceRarity:'rare',magicFind:0});
+  i.locked=true;c.inventory=[i];a.currencies.dust=25;
+  assert.equal(bounties.reforge(a,i.uid),a);
+  i.locked=false;
+  const b=bounties.reforge(a,i.uid),j=b.characters[0].inventory[0];
+  assert.equal(b.currencies.dust,0);assert.equal(j.uid,i.uid);
+  assert.equal(j.sockets,i.sockets);assert.notEqual(j.affixes,i.affixes);
+  assert.equal(bounties.reforge(b,i.uid),b);
+});
+test('the six artifact powers affect real casts, movement or hit resolution',()=>{
+  for(let i=0;i<6;i++){
+    const {c,rt,target}=setup();
+    c.equipment.mainHand=bounties.relic(c,i);
+    rt.refreshStats(c);
+    if(i===0)rt.souls=5;
+    if(i===1)rt.raidCasts=4;
+    if(i===2)rt.triggerDash();
+    if(i===3)rt.hp*=.25;
+    if(i===4){
+      const x=rt.playerX;
+      rt.applyDamageToMonster(target,20,true,'physical',c);
+      assert.ok(rt.playerX>x);
+      continue;
+    }
+    cast(rt,c,'vg_cleave');
+    if(i===0)assert.equal(rt.souls,0);
+    if(i===1||i===5)assert.ok(rt.slashes.some(s=>s.fullCircle&&s.radius===110));
+    if(i===2)assert.ok(rt.projectiles.length>=21);
+    if(i===3){
+      const cd=rt.skillCds.vg_cleave;
+      rt.skillCds.vg_cleave=0;rt.hp=rt.stats.maxHp;
+      cast(rt,c,'vg_cleave');
+      assert.ok(rt.skillCds.vg_cleave>cd);
+    }
   }
 });
