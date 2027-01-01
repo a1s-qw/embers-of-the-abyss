@@ -1,3 +1,6 @@
+import {pin,offers,value,activity} from './engine/bounties';
+import {expeditionMap} from './engine/expedition';
+import {RunOverlay} from './components/ExpeditionPanel';
 import { ContractBoard } from './components/ContractBoard';
 import { arena,jobs,payRitual,periods,ready } from './engine/contracts';
 import { adapt,weapon } from './engine/weapons';
@@ -35,7 +38,7 @@ import { hasEnigma } from './engine/statsCalc';
 
 type ActiveModal =
   | null
-  | { type:'board'; start:'任务'|'主城商城'|'召唤祭坛' }
+  | { type:'board'; start:'任务'|'主城商城'|'召唤祭坛'|'远征' }
   | { type: 'survey' | 'settings' }
   | { type: 'inventory' }
   | { type: 'skills'; tab: 'skills' | 'tree' }
@@ -244,6 +247,7 @@ export const App: React.FC = () => {
     setNavGuardWarning(false);
     ensureHistoryGuard(window.history.state);
     setScreen('play');
+    mutateAccount(a=>({...a,characters:a.characters.map(c=>c.id===charToPlay.id?pin(c):c)}));
     loadMapIntoRuntime(generateTownMap(charToPlay.highestDifficulty), charToPlay);
     if (charToPlay.trainingStep === undefined && runtimeRef.current?.training.step === 0) {
       // Remember the first step even when the player leaves before moving.
@@ -266,6 +270,7 @@ export const App: React.FC = () => {
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if(runtimeRef.current?.expedition.paused&&!modalRef.current)return;
       if (e.ctrlKey || e.metaKey || e.altKey) {
         if (!modalRef.current && !isEditableTarget(e.target)) lastMove.current = '组合键 · 请松开 Ctrl / Alt / Win';
         return;
@@ -361,6 +366,9 @@ export const App: React.FC = () => {
         e.preventDefault();
         setModal((m) => (m?.type === 'town' && m.tab === 'blacksmith' ? null : { type: 'town', tab: 'blacksmith' }));
         return;
+      }
+      if(actionCode==='KeyV' && runtimeRef.current?.map.isTown){
+        e.preventDefault();setModal({type:'board',start:'远征'});return;
       }
       if (actionCode === 'KeyM') {
         e.preventDefault();
@@ -607,7 +615,7 @@ export const App: React.FC = () => {
           <header className="title-header">
             <h1>深渊余烬：像素刷宝录</h1>
             <div className="title-subtitle">
-              EMBERS OF THE ABYSS　/　3.2.1 契印狩猎 · 三大职业升华 × 36技能108符文 × 124分阶词缀与30符文之语 × 百级异界终局
+              EMBERS OF THE ABYSS　/　4.0 深渊远征 · 三大职业升华 × 36技能108符文 × 124分阶词缀与30符文之语 × 百级异界终局
             </div>
           </header>
 
@@ -779,7 +787,7 @@ export const App: React.FC = () => {
               </button>
 
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.55, marginTop: 'auto' }}>
-                操作指南：<code>J</code> 任务与召唤 ｜ <code>Tab</code> 地图导航 ｜ <code>O</code> 设置 ｜ <code>WASD / ↑ ↓ ← →</code> 移动 ｜ <code>左键</code>、<code>右键 / X</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
+                操作指南：<code>V</code> 远征 ｜ <code>J</code> 任务与召唤 ｜ <code>Tab</code> 地图导航 ｜ <code>O</code> 设置 ｜ <code>WASD / ↑ ↓ ← →</code> 移动 ｜ <code>左键</code>、<code>右键 / X</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
               </div>
             </section>
           </div>
@@ -789,7 +797,10 @@ export const App: React.FC = () => {
   }
 
   const ledger=periods(activeChar);
-  const available=jobs.filter(j=>ready(ledger[j.period],j)).length+(activeChar.uncollected?.length??0);
+  const available=jobs.filter(j=>j.period==='week'&&ready(ledger.week,j)).length+(activeChar.uncollected?.length??0)
+    +offers(activeChar,ledger.day).filter(j=>value(ledger.day,j)>=j.target&&!ledger.day.claimed.includes(j.id)).length
+    +[25,50,75,100].filter(n=>activity(ledger.day)>=n&&!ledger.day.milestones?.includes(n)).length
+    +Number((ledger.week.counters?.win??0)>=8&&!ledger.week.claimed.includes('choice'));
   const classMeta = CLASS_META[activeChar.classId];
   const hpPct = hud ? Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100)) : 100;
   const mpPct = hud ? Math.max(0, Math.min(100, (hud.mp / Math.max(1, hud.maxMp)) * 100)) : 100;
@@ -993,6 +1004,7 @@ export const App: React.FC = () => {
         </div>
 
         <div className="quick-menu-bar">
+          {runtimeRef.current?.map.isTown&&<button className="menu-btn expedition-link" onClick={()=>setModal({type:'board',start:'远征'})}>深渊远征 [V]</button>}
           <button className="menu-btn" style={{color:available?'#ffe183':undefined}} onClick={()=>setModal({type:'board',start:'任务'})}>
             任务 [J]{available?' · '+available:''}
           </button>
@@ -1018,7 +1030,10 @@ export const App: React.FC = () => {
             <button
               className="menu-btn"
               style={{ color: '#7dc8ff' }}
-              onClick={() => loadMapIntoRuntime(generateTownMap(currentDiff), activeChar)}
+              onClick={() => {
+                if(!runtimeRef.current?.map.expedition||window.confirm('退出本局？未撤出的临时货物和本局祝福会消失。'))
+                  loadMapIntoRuntime(generateTownMap(currentDiff), activeChar)
+              }}
             >
               回城
             </button>
@@ -1175,9 +1190,16 @@ export const App: React.FC = () => {
         <Survey rt={runtimeRef.current} close={()=>setModal(null)} paint={drawMinimap} />}
       {runtimeRef.current && modal?.type === 'settings' &&
         <Settings rt={runtimeRef.current} close={()=>setModal(null)} />}
+      {runtimeRef.current&&!modal&&<RunOverlay rt={runtimeRef.current} char={activeChar}/>}
       {modal?.type==='board' && runtimeRef.current &&
         <ContractBoard account={account} char={activeChar} town={runtimeRef.current.map.isTown}
           start={modal.start} close={()=>setModal(null)} mutate={mutateAccount}
+          embark={mode=>{
+            const rt=runtimeRef.current;
+            if(!rt?.map.isTown||activeChar.dead)return;
+            loadMapIntoRuntime(expeditionMap(mode,activeChar,rt.map.difficulty),activeChar);
+            setModal(null);
+          }}
           summon={id=>{
             const current=accountRef.current, rt=runtimeRef.current;
             if(!rt?.map.isTown || current.activeCharId!==activeChar.id) return;

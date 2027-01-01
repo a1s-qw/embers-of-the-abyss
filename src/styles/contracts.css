@@ -32,3 +32,27 @@
 @media(max-width:720px){
   .contract-board .wares,.contract-board .ledger {grid-template-columns:1fr}
 }
+
+.expedition-link{color:#ffdd94;border-color:#b78043;background:linear-gradient(110deg,#613322,#271e22)}
+.exp-layout{display:grid;grid-template-columns:1fr 1.35fr;gap:18px}
+.exp-list{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.exp-list button,.exp-boon{border:1px solid #574438;background:#18151a;padding:14px;color:#f7dfb3;font-size:15px;text-align:left;cursor:pointer}
+.exp-list button small{display:block;color:#aa865e;font-family:monospace;margin-bottom:8px}
+.exp-list button:hover,.exp-boon:hover,.contract-board [aria-pressed=true]{background:#473023;border-color:#dfb77a;color:#ffdc9a}
+.contract-board .exp-cover{position:relative;isolation:isolate;padding:24px;background:radial-gradient(ellipse at 82% 12%,#713b27,#22191b 64%);overflow:hidden;min-height:318px}
+.contract-board .exp-cover:is([data-mode=guard],[data-mode=ruin],[data-mode=world]){background:radial-gradient(ellipse at 82% 12%,#334c6b,#171622 64%)}
+.contract-board .exp-cover img{position:absolute;z-index:-1;right:5%;top:4%;width:30%;opacity:.72;filter:drop-shadow(0 8px 9px #100d14)}
+.contract-board .exp-cover h2{font-size:25px;margin:8px 0}
+.contract-board .exp-cover p{font-size:15px;color:#eee2cd;max-width:78%;text-shadow:0 1px 4px black}
+.exp-cover strong{margin-top:auto;color:#b6e7d3}
+.exp-cover button{margin-top:10px}
+.exp-tracker{position:absolute;z-index:11;left:16px;bottom:24%;max-width:min(370px,40vw);background:#101016ec;border-left:3px solid #c78346;padding:10px 15px;font-size:14px;color:#f5e1c6;pointer-events:none}
+.exp-tracker strong{color:#fbcb74}
+.exp-tracker small,.exp-boon small{display:block;margin:7px 0;color:#d6c5b5}
+.exp-tracker button{margin:6px 5px 0 0}
+.expedition-result{z-index:150;pointer-events:auto}
+.expedition-result .contract-board{max-width:720px;text-align:center}
+.exp-boon{min-height:110px;margin:12px 0 20px}
+.reward-row{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.contract-board select{background:#26202a;color:#f8e3bb;padding:4px;border:1px solid #584333;max-width:100%}
+@media(max-width:720px){.exp-layout{grid-template-columns:1fr}.exp-list button{padding:8px}.exp-list button small{display:inline}.exp-tracker{font-size:12px}}

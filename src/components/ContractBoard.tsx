@@ -1,3 +1,5 @@
+import {ExpeditionPanel,DailyPanel,Forge} from './ExpeditionPanel';
+import type {Mode} from '../engine/expedition';
 import React,{useState} from 'react';
 import { ASSET_MANIFEST } from '../data/assetManifest';
 import { ITEM_BASES,ITEM_SETS } from '../data/affixesAndLoot';
@@ -7,18 +9,19 @@ import { styles } from '../engine/weapons';
 import type { AccountSaveState,CharacterSave,Sigil } from '../types/game';
 import '../styles/contracts.css';
 
-type Page='任务'|'主城商城'|'召唤祭坛';
+type Page='远征'|'神器工坊'|'任务'|'主城商城'|'召唤祭坛';
 interface Props {
   account:AccountSaveState;
   char:CharacterSave;
   town:boolean;
   start:Page;
+  embark:(mode:Mode)=>void;
   close:()=>void;
   summon:(id:Sigil)=>void;
   mutate:(fn:(prev:AccountSaveState)=>AccountSaveState)=>void;
 }
 
-export function ContractBoard({account,char:c,town,start,close,summon,mutate}:Props) {
+export function ContractBoard({account,char:c,town,start,close,summon,mutate,embark}:Props) {
   const [tab,setTab]=useState<Page>(start);
   const [message,notify]=useState('');
   const ledger=periods(c), balance=counts(c), dust=account.currencies.dust;
@@ -33,31 +36,18 @@ export function ContractBoard({account,char:c,town,start,close,summon,mutate}:Pr
       <header><h2>猎人公会</h2>
         <button className="menu-btn" onClick={close}>返回 [Esc]</button>
       </header>
-      <nav>{(['任务','主城商城','召唤祭坛'] as const).map(page=>
+      <nav>{(['任务','远征','主城商城','召唤祭坛','神器工坊'] as const).map(page=>
         <button className="menu-btn" key={page} aria-pressed={tab===page} onClick={()=>{setTab(page);notify('')}}>{page}</button>)}</nav>
-      <div className="balances"><b>金币 {c.gold.toLocaleString()}</b><span>魔尘 {dust}</span>
+      <div className="balances"><b>金币 {c.gold.toLocaleString()}</b><span>魔尘 {dust}</span><span>猎人徽章 {c.badges??0}</span>
         {seals.map(k=><span key={k} style={{color:rituals[k].color}}>{rituals[k].material} {balance[k]}</span>)}
       </div>
       {!town && tab!=='任务' && <p>回到主城后可购买和召唤。</p>}
       {message && <p className="notice" role="status">{message}</p>}
-      {!!c.uncollected?.length && <p>暂存套装 · {c.uncollected[0].name}（共 {c.uncollected.length} 件）　
-        <button className="rpg-btn" disabled={full} onClick={()=>run(collect,'套装已锁定放入行囊。')}>{full?'行囊已满':'取回套装'}</button></p>}
-      {tab==='任务' && <>
-        <p>按北京时间重置。奖励请在重置前领取，每个角色独立结算。</p>
-        <div className="ledger">{(['day','week'] as const).map(key=>
-          <section key={key}><h3>{key==='day'?'每日任务 · 每天 00:00':'每周任务 · 周一 00:00'}</h3>
-            {jobs.filter(j=>j.period===key).map(j=>{
-              const p=ledger[key], done=p.claimed.includes(j.id), value=Math.min(j.target,p[j.goal]);
-              return <article key={j.id}>
-                <strong>{j.title}　{value} / {j.target}</strong>
-                <progress value={value} max={j.target}/>
-                <small>{j.gold} 金币 · {j.dust} 魔尘 · {rituals[j.seal].material} ×{j.amount}</small>
-                <button className="menu-btn" disabled={!ready(p,j)}
-                  onClick={()=>run(a=>claim(a,j.id),'已领取「'+j.title+'」奖励。')}>{done?'已领取':value===j.target?'领取奖励':'进行中'}</button>
-              </article>;
-            })}
-          </section>)}</div>
-      </>}
+      {!!c.uncollected?.length && <p>暂存奖励 · {c.uncollected[0].name}（共 {c.uncollected.length} 件）　
+        <button className="rpg-btn" disabled={full} onClick={()=>run(collect,'奖励已锁定放入行囊。')}>{full?'行囊已满':'取回奖励'}</button></p>}
+      {tab==='远征'&&<ExpeditionPanel c={c} town={town} embark={embark}/>}
+      {tab==='神器工坊'&&<Forge c={c} town={town} run={run} dust={dust}/>}
+      {tab==='任务'&&<DailyPanel c={c} run={run}/>}
       {tab==='主城商城' && <>
         <h3>契印商人</h3>
         <p>野外击杀有概率获得契印，野外首领必掉一枚，自动入账。分解黄装及以上装备也能获得契印。</p>
