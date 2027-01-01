@@ -1,3 +1,5 @@
+import { Expedition } from './expedition';
+import { drawCast } from './castArt';
 import { adapt, basic, weapon, ranged, styles } from './weapons';
 import { rituals, seals, creditKill } from './contracts';
 import { Feedback, impactKind, drawMotes, drawEnemy } from './feedback';
@@ -344,6 +346,13 @@ const CAST_HEALS: Record<string, number> = {
 
 export class DungeonCombatRuntime {
   public map: DungeonMap;
+  public expedition:Expedition;
+  private raidCasts=0;
+  private souls=0;
+  private windShot=false;
+  private blinkReady=0;
+  private lastArt?:{skill:SkillDef;time:number;angle:number;color:string;hand:string};
+  private heldRelic?:string;
   public readonly training: TownTraining;
   private readonly feedback = new Feedback();
   public destination?: Destination;
@@ -476,6 +485,7 @@ export class DungeonCombatRuntime {
 
     this.stats = computeCharacterStats(char, map.difficulty);
     this.lootMisses = char.pityCounter;
+    this.heldRelic=char.equipment.mainHand?.uniqueId;
     this.hp = this.stats.maxHp;
     this.mp = char.classId === 'vanguard' ? Math.min(25, this.stats.maxMp) : this.stats.maxMp;
 
@@ -485,8 +495,9 @@ export class DungeonCombatRuntime {
     this.lightCtx = this.lightCanvas.getContext('2d')!;
 
     this.populateMonsters();
+    this.expedition=new Expedition(this);
     this.training = new TownTraining(this, char);
-    this.showBanner(map.title, map.isTown ? '整备装备、锻造符文或测试木桩秒伤' : '清剿深渊魔物，搜寻暗金光柱与远古符文', '#ffd27d');
+    if (!map.expedition) this.showBanner(map.title, map.isTown ? '整备装备、锻造符文或测试木桩秒伤' : '清剿深渊魔物，搜寻暗金光柱与远古符文', '#ffd27d');
   }
 
   public showBanner(title: string, sub: string, color = '#ffd27d') {
@@ -494,6 +505,10 @@ export class DungeonCombatRuntime {
   }
 
   public refreshStats(char: CharacterSave) {
+    if(this.heldRelic!==char.equipment.mainHand?.uniqueId){
+      this.heldRelic=char.equipment.mainHand?.uniqueId;
+      this.souls=this.raidCasts=0;this.windShot=false;
+    }
     for (const [skill, buff] of Object.entries(TOGGLES)) {
       if (buff && !char.hotbar.includes(skill)) this.buffs[buff] = 0;
     }
@@ -506,6 +521,7 @@ export class DungeonCombatRuntime {
       windwalk: this.buffs.windwalk > 0,
       ult: this.buffs.ult > 0
     });
+    if(this.expedition.has(2))this.stats.maxHp=Math.max(1,Math.floor(this.stats.maxHp*.7));
     this.hp = Math.min(this.hp, this.stats.maxHp);
     this.mp = Math.min(this.mp, this.stats.maxMp);
   }
@@ -785,14 +801,14 @@ export class DungeonCombatRuntime {
   public useFlask(kind: 'hp' | 'mp') {
     if (kind === 'hp') {
       if (this.hpFlasks <= 0 || this.hp >= this.stats.maxHp) return;
-      this.hpFlasks--;
+      this.expedition.drank=true;this.hpFlasks--;
       const heal = Math.round(this.stats.maxHp * 0.42 * this.stats.flaskEff);
       this.hp = Math.min(this.stats.maxHp, this.hp + heal);
       soundEngine.playPotion();
       this.addFloatingText(this.playerX, this.playerY - 26, `+${heal}`, '#5cff7d', 1.1);
     } else {
       if (this.mpFlasks <= 0 || this.mp >= this.stats.maxMp) return;
-      this.mpFlasks--;
+      this.expedition.drank=true;this.mpFlasks--;
       const gain = Math.round(this.stats.maxMp * 0.48 * this.stats.flaskEff);
       this.mp = Math.min(this.stats.maxMp, this.mp + gain);
       soundEngine.playPotion();
@@ -839,7 +855,9 @@ export class DungeonCombatRuntime {
   }
 
   public triggerDash() {
-    if (this.frozenFor > 0 || this.dashCd > 0) return;
+    if (this.expedition.paused||this.frozenFor > 0 || this.dashCd > 0) return;
+    this.windShot=this.heldRelic==='exp_bw_1';
+    this.expedition.record({dash:1});
     this.dashCd = Math.max(1.1, 2.2 * (1 - this.stats.cdr * 0.5));
     this.feedback.emit('dash', this.playerX, this.playerY+9, 92, 0.29);
     this.dashTimer = 0.2;
@@ -858,6 +876,7 @@ export class DungeonCombatRuntime {
     if (!prop || prop.opened || prop.broken || Math.hypot(prop.x - this.playerX, prop.y - this.playerY) > 120 ||
         !this.clearPath(this.playerX, this.playerY, prop.x, prop.y)) return false;
 
+    if(this.expedition.interact(prop,char))return true;
     if (prop.kind === 'npc_blacksmith') {
       this.onOpenNpcPanel('blacksmith');
       return true;
@@ -901,7 +920,7 @@ export class DungeonCombatRuntime {
       prop.opened = true;
       soundEngine.playCoin();
       if (prop.id === TRAINING_CHEST) this.training.open(char, prop.x, prop.y);
-      else this.spawnChestRewards(prop.x, prop.y, char, 2, false);
+      else {this.expedition.record({chest:1});this.spawnChestRewards(prop.x, prop.y, char, 2, false);}
       this.feedback.emit('gold', prop.x, prop.y, 110, 0.48);
       return true;
     }
@@ -949,7 +968,7 @@ export class DungeonCombatRuntime {
     return false;
   }
 
-  private spawnCursedWave(cx: number, cy: number, count: number, curseId?: string) {
+  public spawnCursedWave(cx: number, cy: number, count: number, curseId?: string) {
     const basePool = MONSTER_TEMPLATES.filter((m) => m.biomes.includes(this.map.biome));
     const pool = basePool.length > 0 ? basePool : MONSTER_TEMPLATES;
     const mLvl = this.map.monsterLevel;
@@ -1000,7 +1019,7 @@ export class DungeonCombatRuntime {
     const hand=weapon(char);
     const source=SKILL_MAP[skillId];
     const skill=source && adapt(source,hand);
-    if (!skill || char.dead || this.hp <= 0 || this.frozenFor > 0 ||
+    if (this.expedition.paused || !skill || char.dead || this.hp <= 0 || this.frozenFor > 0 ||
         !Number.isFinite(targetWorldX) || !Number.isFinite(targetWorldY)) return;
     const granted = skill.id === 'ar_blink' && this.stats.activeRunewordIds.has('rw_enigma');
     if (skill.classId !== char.classId && !granted) return;
@@ -1051,7 +1070,10 @@ export class DungeonCombatRuntime {
       skill.cooldown === 0
         ? Math.max(0.14, speedFactor * 0.72)
         : Math.max(0.06, skill.cooldown * (activeRune?.cdMult ?? 1) * (1 - this.stats.cdr) / (skill.cooldown <= 0.7 ? speed : 1));
-    this.skillCds[skill.id] = finalCd;
+    const id=char.equipment.mainHand?.uniqueId;
+    this.skillCds[skill.id] = finalCd/(id==='exp_sw_1'&&skill.cooldown<=.7?1+.6*(1-this.hp/this.stats.maxHp):1);
+    this.raidCasts++;
+    this.expedition.record({cast:1});
 
     const angle = Math.atan2(targetWorldY - this.playerY, targetWorldX - this.playerX);
     this.aimAngle = angle;
@@ -1076,7 +1098,29 @@ export class DungeonCombatRuntime {
     this.castRune = rune;
     this.casting = skill.id;
     try {
-      this.executeSkillBehavior(skill, activeRune?.specialTag, element, angle, targetWorldX, targetWorldY, skillLvlMult * runeDmgMult, radiusMult, activeRune?.projBonus ?? 0, char);
+      const strike=()=>this.executeSkillBehavior(skill, activeRune?.specialTag, element, angle, targetWorldX, targetWorldY, skillLvlMult * runeDmgMult, radiusMult, activeRune?.projBonus ?? 0, char);
+      this.lastArt={skill,time:this.totalTime,angle,hand,color:element==='physical'?styles[hand].color:ELEMENT_COLORS[element]};
+      strike();
+      const run=this.expedition;
+      if(run.has(5)&&['melee_arc','projectile','chain_arc','slam_aoe','self_nova','target_rain','beam_ray'].includes(skill.behavior)&&Math.random()<.35)strike();
+      if(run.has(0))this.spawnPlayerProjectiles(angle,2,560,6,'physical',.48,1,0,0,'#fff7a3',false,this.playerX,this.playerY,'arrow');
+      if(id==='exp_bw_1'&&this.windShot){
+        this.windShot=false;this.spawnPlayerProjectiles(angle,20,640,9,'physical',1.15,3,0,0,'#a1ffce',true,this.playerX,this.playerY,'arrow');
+      }
+      if(id==='exp_sc_1'&&this.souls>=5){
+        this.souls=0;this.feedback.emit('arcane',this.playerX,this.playerY,350,.54);
+        this.hitMonstersInRadius(this.playerX,this.playerY,185,'chaos',3.5,true,char);
+      }
+      if(id==='exp_ax_1'||(id==='exp_st_1'||run.has(1))&&this.raidCasts%5===0){
+        const fire=id==='exp_st_1',dist=Math.min(id==='exp_ax_1'?60:425,Math.hypot(targetWorldX-this.playerX,targetWorldY-this.playerY));
+        const x=this.playerX+dist*Math.cos(angle),y=this.playerY+dist*Math.sin(angle);
+        if(this.clearPath(this.playerX,this.playerY,x,y)){
+          this.feedback.emit(fire?'fire':'bolt',x,y,230,.45);
+          this.slashes.push({x,y,angle,radius:110,color:fire?'#ff9a4a':'#89ddff',fullCircle:true,life:.31,maxLife:.31});
+          this.hitMonstersInRadius(x,y,110,fire?'fire':'lightning',id==='exp_ax_1'?.8:3,false,char);
+          soundEngine.playSpell(fire?'fire':'lightning');
+        }
+      }
     } finally {
       this.castRune = this.casting = undefined;
     }
@@ -1098,7 +1142,8 @@ export class DungeonCombatRuntime {
     const isCrit = Math.random() < this.stats.critChance + (this.castRune === 'vg_ham_r1' ? 0.15 : 0);
     const isDbl = Math.random() < this.stats.doubleDmgChance;
 
-    let dmg = base * ratioMult * attrMult;
+    let dmg = base * ratioMult * attrMult * this.expedition.mult;
+    if(this.heldRelic==='exp_sw_1')dmg*=2-this.hp/this.stats.maxHp;
     if (isCrit) dmg *= this.stats.critMult;
     if (isDbl) dmg *= 2;
 
@@ -1593,6 +1638,7 @@ export class DungeonCombatRuntime {
     for (const p of this.map.props) {
       if ((p.kind === 'vase' || p.kind === 'crate') && !p.broken) {
         if (Math.hypot(p.x - cx, p.y - cy) <= radius + 16) {
+          if(p.id==='wild')this.expedition.interact(p,char);
           p.broken = true;
           p.breakAnimTime = 0.25;
           soundEngine.breakProp(p.kind === 'crate', p.x-this.playerX);
@@ -1681,6 +1727,16 @@ export class DungeonCombatRuntime {
       return;
     }
 
+    if(this.heldRelic==='exp_dg_1'&&isCrit&&!isProc&&this.blinkReady<=this.totalTime){
+      const a=Math.atan2(m.y-this.playerY,m.x-this.playerX);
+      const x=m.x+Math.cos(a)*30,y=m.y+Math.sin(a)*30;
+      if(this.clearPath(this.playerX,this.playerY,x,y,10)){
+        this.blinkReady=this.totalTime+1.5;this.playerX=x;this.playerY=y;
+        updateFOV(this.map,x,y,11);this.feedback.emit('dash',x,y,90,.3);
+        this.applyDamageToMonster(m,Math.max(1,Math.floor(rawDmg*.65)),false,'physical',char,true);
+        if(m.hp<=0)return;
+      }
+    }
     m.hp -= dmg;
     m.hitFlash = 0.11;
 
@@ -1816,6 +1872,9 @@ export class DungeonCombatRuntime {
     if (this.hp > 0 && this.stats.lifeOnKill > 0) this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.lifeOnKill);
     if (this.stats.manaOnKill > 0) this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.manaOnKill);
 
+    if(this.heldRelic==='exp_sc_1')this.souls=Math.min(5,this.souls+1);
+    this.expedition.killed(m,char);
+    if(this.map.expedition)return; // expedition drops are settled only by the mode
     // Cursed chest kill counter
     for (const p of this.map.props) {
       if (p.id === m.curseId && p.kind === 'cursed_chest' && p.curseTimer !== undefined && !p.opened) {
@@ -2097,7 +2156,7 @@ export class DungeonCombatRuntime {
     });
   }
 
-  private spawnChestRewards(x: number, y: number, char: CharacterSave, count: number, highGrade: boolean) {
+  public spawnChestRewards(x: number, y: number, char: CharacterSave, count: number, highGrade: boolean) {
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2;
       const item = generateEquipment({
@@ -2241,7 +2300,7 @@ export class DungeonCombatRuntime {
   }
 
   private damagePlayer(rawIncoming: number, element: ElementType, char: CharacterSave, attacker?: MonsterEntity) {
-    if (this.iframeTimer > 0 || this.hp <= 0) return;
+    if (this.expedition.paused||this.iframeTimer > 0 || this.hp <= 0) return;
 
     // Evasion & Block rolls
     if (element === 'physical' && Math.random() < this.stats.evadeChance) {
@@ -2254,7 +2313,7 @@ export class DungeonCombatRuntime {
       return;
     }
 
-    let mitigated = rawIncoming;
+    let mitigated = rawIncoming*(this.expedition.curse?1.3:1);
     if (attacker && (attacker.weakenedUntil ?? 0) > this.totalTime) mitigated *= 0.75;
     // Only direct attacks can crit. Reduction affects the bonus, never the base hit.
     if (attacker && Math.random() < 0.05) {
@@ -2318,6 +2377,7 @@ export class DungeonCombatRuntime {
       finalDmg -= paid;
     }
     if (finalDmg > 0) {
+      this.expedition.injured=true;
       this.hp -= finalDmg;
       soundEngine.playPlayerHurt();
       this.shakeMag = Math.max(this.shakeMag, 5);
@@ -2340,6 +2400,7 @@ export class DungeonCombatRuntime {
       return;
     }
 
+    if(this.map.expedition){this.expedition.fail();return}
     // Softcore: Apply Nightmare (-5%) / Hell (-10%) current-level XP bar penalty (never de-levels!) and revive in town/checkpoint!
     const pen = getDifficultyPenalty(this.map.difficulty).deathXpLossPct;
     const lostGold = Math.round(char.gold * 0.08);
@@ -2371,7 +2432,7 @@ export class DungeonCombatRuntime {
   }
 
   public update(dt: number, char: CharacterSave, canvasW: number, canvasH: number) {
-    if (char.dead) return;
+    if (char.dead||this.expedition.paused) return;
     let clampedDt = Math.max(0, Math.min(0.05, dt));
     if (this.hitstopTimer > 0) {
       const pause = Math.min(clampedDt, this.hitstopTimer);
@@ -2380,6 +2441,15 @@ export class DungeonCombatRuntime {
       if (clampedDt <= 0) return;
     }
     this.totalTime += clampedDt;
+    const run=this.expedition;
+    run.tick(clampedDt,char);
+    if(run.paused)return;
+    const allies=run.spirits+Number(run.helperUntil>run.clock);
+    if(allies>0&&run.nextAid<=run.clock){
+      run.nextAid=run.clock+1;
+      const target=this.monsters.find(m=>m.hp>0&&Math.hypot(m.x-this.playerX,m.y-this.playerY)<360&&this.clearPath(this.playerX,this.playerY,m.x,m.y));
+      if(target)this.spawnPlayerProjectiles(Math.atan2(target.y-this.playerY,target.x-this.playerX),allies,470,9,'chaos',.75,1,0,26,'#83ffdb',false,this.playerX,this.playerY,'orb');
+    }
 
     this.feedback.tick(clampedDt);
     this.training.tick(clampedDt);
@@ -2455,7 +2525,7 @@ export class DungeonCombatRuntime {
 
       if (mx !== 0 || my !== 0) {
         const len = Math.hypot(mx, my);
-        const speed = 158 * this.stats.moveSpeedMult;
+        const speed = 158 * this.stats.moveSpeedMult*(this.expedition.has(7)?1.25:1);
         const tapOnly = this.pendingMoves.size > 0 && !this.keysDown.size;
         const step = speed * (tapOnly ? Math.max(clampedDt, 1 / 30) : clampedDt);
         this.movePlayer((mx / len) * step, (my / len) * step);
@@ -2630,6 +2700,7 @@ export class DungeonCombatRuntime {
         continue;
       }
 
+      if(this.expedition.guard(m,dt))continue;
       const dx = this.playerX - m.x;
       const dy = this.playerY - m.y;
       const dist = Math.hypot(dx, dy);
@@ -3257,6 +3328,7 @@ export class DungeonCombatRuntime {
 
     // Props (Portals, Shrines, Chests, Vases, Crates, NPCs)
     this.renderProps(ctx);
+    this.expedition.draw(ctx);
 
     // Ground Loot & Tall Legendary/Set/Runeword Light Pillars!
     this.renderGroundLoots(ctx);
@@ -3266,6 +3338,13 @@ export class DungeonCombatRuntime {
 
     // Player Hero + 360° Rotated Held Weapon + Shield/Ult Halo
     this.renderPlayer(ctx, char);
+    if(this.lastArt)drawCast(ctx,this.playerX,this.playerY,this.lastArt,this.totalTime-this.lastArt.time);
+    const companions=this.expedition.spirits+Number(this.expedition.helperUntil>this.expedition.clock);
+    for(let i=0;i<companions;i++){
+      const a=this.totalTime+i*2.1;
+      ctx.save();ctx.fillStyle='#bfffea';ctx.shadowColor='#8feeff';ctx.shadowBlur=13;
+      ctx.beginPath();ctx.arc(this.playerX+Math.cos(a)*37,this.playerY-23+Math.sin(a)*14,5,0,Math.PI*2);ctx.fill();ctx.restore();
+    }
     // Fiery/Arcane Crescent Slash Arcs, Lightning Bolts, Projectiles & Particles
     this.renderCombatVfx(ctx);
     this.feedback.draw(ctx);
@@ -3282,7 +3361,8 @@ export class DungeonCombatRuntime {
     if (this.destination && this.route.length) {
       const next = this.route[Math.min(2, this.route.length-1)];
       drawCompass(ctx, {x:this.playerX,y:this.playerY}, next, this.totalTime);
-    } else this.training.draw(ctx, this.totalTime);
+    } else if(this.destination&&this.map.expedition)drawCompass(ctx,{x:this.playerX,y:this.playerY},this.destination,this.totalTime);
+    else this.training.draw(ctx, this.totalTime);
     this.renderWorldLabelsAndDamageNumbers(ctx);
     ctx.restore();
   }

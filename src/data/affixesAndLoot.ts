@@ -975,12 +975,12 @@ export function evaluateRuneword(item: EquipmentItem): EquipmentItem {
   return item;
 }
 
-export function ritualReward(setId: string, c: import('../types/game').CharacterSave): EquipmentItem {
+export function ritualReward(setId: string, c: import('../types/game').CharacterSave, slot?: EquipSlot): EquipmentItem {
   const set = ITEM_SETS.find(s=>s.ritualOnly && s.id===setId)!;
   const owned = [...Object.values(c.equipment), ...c.inventory, ...(c.uncollected ?? [])];
   const missing = set.pieces.filter(p=>!owned.some(i=>i?.setId===setId && i.slot===p.slot));
   const choices = missing.length ? missing : set.pieces;
-  const piece = choices[Math.floor(Math.random()*choices.length)];
+  const piece = set.pieces.find(p=>p.slot===slot) ?? choices[Math.floor(Math.random()*choices.length)];
   const base = ITEM_BASES[piece.baseIdx];
   const item = generateEquipment({iLvl:c.level, classId:c.classId, magicFind:0,
     forceRarity:'rare',forceSlot:piece.slot,forceBaseId:base.id});

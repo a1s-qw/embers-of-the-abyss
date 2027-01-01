@@ -319,6 +319,10 @@ export interface ComputedStats {
 
 export type Sigil = 'ember' | 'frost' | 'thorn';
 export interface ContractPeriod {
+  counters?: Record<string,number>;
+  offers?: string[];
+  swaps?: number;
+  milestones?: number[];
   key: number;
   kills: number;
   bosses: number;
@@ -327,6 +331,8 @@ export interface ContractPeriod {
   claimed: string[];
 }
 export interface CharacterSave {
+  towerBest?: number;
+  badges?: number;
   sigils?: Record<Sigil, number>;
   contracts?: { day: ContractPeriod; week: ContractPeriod };
   uncollected?: EquipmentItem[];

@@ -122,7 +122,12 @@ function readAccount(parsed: AccountSaveState): AccountSaveState | null {
     c.inventory = c.inventory.map(normalize);
     if (c.uncollected) c.uncollected = c.uncollected.map(normalize);
     if (c.sigils && !['ember','frost','thorn'].every(k=>Number.isSafeInteger(c.sigils?.[k as keyof typeof c.sigils]) && c.sigils![k as keyof typeof c.sigils]>=0)) return null;
+    if ([c.badges,c.towerBest].some(n=>n!==undefined && (!Number.isSafeInteger(n)||n<0))) return null;
     if (c.contracts && ![c.contracts.day,c.contracts.week].every(p=>p && Array.isArray(p.claimed) &&
+      (!p.counters || Object.values(p.counters).every(n=>Number.isSafeInteger(n)&&n>=0)) &&
+      (!p.offers || (Array.isArray(p.offers)&&p.offers.length===6&&p.offers.every(x=>typeof x==='string'))) &&
+      (!p.milestones || Array.isArray(p.milestones)) &&
+      (p.swaps===undefined || (Number.isInteger(p.swaps)&&p.swaps>=0&&p.swaps<=2)) &&
       [p.key,p.kills,p.bosses,p.salvaged,p.rituals].every(n=>Number.isSafeInteger(n) && n>=0))) return null;
     c.equipment = Object.fromEntries(Object.entries(c.equipment).map(([k, v]) => [k, normalize(v)]));
   }

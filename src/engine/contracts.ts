@@ -36,11 +36,11 @@ function progress(c:CharacterSave, delta:Partial<Record<Job['goal'],number>>,now
     salvaged:p.salvaged+(delta.salvaged??0),rituals:p.rituals+(delta.rituals??0)});
   return {...c,contracts:{day:inc(day),week:inc(week)}};
 }
-function commit(a:AccountSaveState,c:CharacterSave,dust=0):AccountSaveState {
+export function commit(a:AccountSaveState,c:CharacterSave,dust=0):AccountSaveState {
   return {...a,currencies:{...a.currencies,dust:a.currencies.dust+dust},characters:a.characters.map(old=>old.id===c.id?c:old)};
 }
-const active=(a:AccountSaveState)=>a.characters.find(c=>c.id===a.activeCharId)!;
-const grant=(c:CharacterSave,id:Sigil,n:number)=>({...c,sigils:{...counts(c),[id]:counts(c)[id]+n}});
+export const active=(a:AccountSaveState)=>a.characters.find(c=>c.id===a.activeCharId)!;
+export const grant=(c:CharacterSave,id:Sigil,n:number)=>({...c,sigils:{...counts(c),[id]:counts(c)[id]+n}});
 export function claim(a:AccountSaveState,id:string,now=Date.now()){
   const c=active(a), j=jobs.find(job=>job.id===id);
   if (!j||c.dead) return a;
