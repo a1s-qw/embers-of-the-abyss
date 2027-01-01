@@ -1,3 +1,6 @@
+import { Grid,compact } from './spatial';
+import { detail,graphics } from './performance';
+import { drawSalvo } from './salvo';
 import { Expedition } from './expedition';
 import { drawCast } from './castArt';
 import { adapt, basic, weapon, ranged, styles } from './weapons';
@@ -424,6 +427,31 @@ export class DungeonCombatRuntime {
 
   public monsters: MonsterEntity[] = [];
   public projectiles: ProjectileEntity[] = [];
+  private readonly spent:ProjectileEntity[]=[];
+  private readonly sparks:Particle[]=[];
+  private readonly labelsPool:FloatingText[]=[];
+  private readonly bodies=new Grid<MonsterEntity>();
+  private readonly smashables=new Grid<DungeonProp>();
+  private indexed=0;
+  private propsCount=-1;
+  private nearby:MonsterEntity[]=[];
+  private splash:MonsterEntity[]=[];
+  private propsNear:DungeonProp[]=[];
+  private sightTile=-1;
+  private updateSight(){
+    const tile=Math.floor(this.playerX/TILE_SIZE)+this.map.width*Math.floor(this.playerY/TILE_SIZE);
+    if(tile!==this.sightTile){this.sightTile=tile;updateFOV(this.map,this.playerX,this.playerY,11)}
+  }
+  private launch(data:Omit<ProjectileEntity,'hitIds'>){
+    let p=this.spent.pop();
+    if(!p)p={...data,hitIds:new Set<string>()};
+    else {
+      p.hitIds.clear();
+      p.source=undefined;p.rune=undefined;p.shape=undefined;p.travelled=0;
+      Object.assign(p,data);
+    }
+    this.projectiles.push(p);
+  }
   public zones: GroundZoneEntity[] = [];
   public slashes: SlashEffect[] = [];
   public bolts: ChainBoltVisual[] = [];
@@ -1324,7 +1352,7 @@ export class DungeonCombatRuntime {
         }
         this.playerX = destX;
         this.playerY = destY;
-        updateFOV(this.map, this.playerX, this.playerY, 11);
+        this.updateSight();
         const rad = (skill.aoeRadius ?? 80) * radiusMult;
         const cx = skill.id === 'sr_tumble' ? startX : destX;
         const cy = skill.id === 'sr_tumble' ? startY : destY;
@@ -1571,7 +1599,7 @@ export class DungeonCombatRuntime {
             ? centerAngle + (i / count) * Math.PI * 2
             : centerAngle - spread / 2 + (spread * i) / (count - 1);
       const roll = this.rollPlayerDamage(element, ratio, aoeOnHit > 0, false, true);
-      this.projectiles.push({
+      this.launch({
         id: `prj_${this.seq++}`,
         fromPlayer: true,
         x:originX,y:originY,rune:this.castRune,shape,
@@ -1585,8 +1613,7 @@ export class DungeonCombatRuntime {
         chainLeft: chain,
         aoeOnHit,
         life: 1.55,
-        color,
-        hitIds: new Set()
+        color
       });
     }
   }
@@ -1643,7 +1670,11 @@ export class DungeonCombatRuntime {
   }
 
   private smashPropsNear(cx: number, cy: number, radius: number, char: CharacterSave) {
-    for (const p of this.map.props) {
+    if(this.propsCount!==this.map.props.length){
+      this.propsCount=this.map.props.length;
+      this.smashables.build(this.map.props.filter(p=>p.kind==='vase'||p.kind==='crate'),()=>16);
+    }
+    for (const p of this.smashables.query(cx,cy,radius,this.propsNear)) {
       if ((p.kind === 'vase' || p.kind === 'crate') && !p.broken) {
         if (Math.hypot(p.x - cx, p.y - cy) <= radius + 16) {
           this.expedition.record({smash:1});
@@ -1742,7 +1773,7 @@ export class DungeonCombatRuntime {
       const x=m.x+Math.cos(a)*30,y=m.y+Math.sin(a)*30;
       if(this.clearPath(this.playerX,this.playerY,x,y,10)){
         this.blinkReady=this.totalTime+1.5;this.playerX=x;this.playerY=y;
-        updateFOV(this.map,x,y,11);this.feedback.emit('dash',x,y,90,.3);
+        this.updateSight();this.feedback.emit('dash',x,y,90,.3);
         this.applyDamageToMonster(m,Math.max(1,Math.floor(rawDmg*.65)),false,'physical',char,true);
         if(m.hp<=0)return;
       }
@@ -1757,8 +1788,10 @@ export class DungeonCombatRuntime {
       const kx = m.x + Math.cos(kAng) * 7;
       const ky = m.y + Math.sin(kAng) * 7;
       if (this.isWalkable(kx, ky, 8)) {
+        const oldX=m.x,oldY=m.y;
         m.x = kx;
         m.y = ky;
+        if(this.indexed)this.bodies.moved(m,oldX,oldY);
       }
     }
 
@@ -1807,7 +1840,7 @@ export class DungeonCombatRuntime {
       const sAng = Math.random() * Math.PI * 2;
       for (let s = 0; s < 3; s++) {
         const a = sAng + (s * Math.PI * 2) / 3;
-        this.projectiles.push({
+        this.launch({
           id: `eprj_${this.seq++}`,
           fromPlayer: false, source: m,
           x: m.x,
@@ -1822,8 +1855,7 @@ export class DungeonCombatRuntime {
           chainLeft: 0,
           aoeOnHit: 0,
           life: 1.5,
-          color: '#ffe44d',
-          hitIds: new Set()
+          color: '#ffe44d'
         });
       }
     }
@@ -2438,7 +2470,7 @@ export class DungeonCombatRuntime {
     this.iframeTimer = 2.5;
     this.playerX = this.map.spawnX;
     this.playerY = this.map.spawnY;
-    updateFOV(this.map, this.playerX, this.playerY, 11);
+    this.updateSight();
     this.showBanner(
       '重伤撤回起点',
       pen > 0 ? `损失 ${Math.round(pen * 100)}% 当前等级经验槽与 ${lostGold} 金币（装备100%保留）` : `损失 ${lostGold} 金币，装备与战利品完好保留`,
@@ -2532,7 +2564,7 @@ export class DungeonCombatRuntime {
       this.dashTimer -= step;
       this.movePlayer(this.dashVx * step, this.dashVy * step);
       this.afterimages.push({ x: this.playerX, y: this.playerY, life: 0.18 });
-      updateFOV(this.map, this.playerX, this.playerY, 11);
+      this.updateSight();
     } else {
       // Sample short taps exactly once. Held keys keep their normal frame-based speed.
       const keys = this.pendingMoves.size ? new Set([...this.keysDown, ...this.pendingMoves]) : this.keysDown;
@@ -2550,7 +2582,7 @@ export class DungeonCombatRuntime {
         this.isMoving = true;
         this.playerAnimTime += clampedDt * 9;
         soundEngine.footstep();
-        updateFOV(this.map, this.playerX, this.playerY, 11);
+        this.updateSight();
       } else {
         this.isMoving = false;
         this.playerAnimTime += clampedDt * 4;
@@ -2616,6 +2648,7 @@ export class DungeonCombatRuntime {
       this.hitMonstersInRadius(a.x, a.y, a.radius, a.element, a.ratio, true, char);
       return false;
     });
+    this.routeBudget=480;
     this.updateMonsters(clampedDt, char);
 
     // Update Projectiles & Ground Zones
@@ -2632,13 +2665,13 @@ export class DungeonCombatRuntime {
       if (pt.gravity) pt.vy += pt.gravity * clampedDt;
       pt.life -= clampedDt;
     }
-    this.particles = this.particles.filter((p) => p.life > 0);
+    compact(this.particles,this.sparks,320);
 
     for (const ft of this.floatingTexts) {
       ft.y += ft.vy * clampedDt;
       ft.life -= clampedDt;
     }
-    this.floatingTexts = this.floatingTexts.filter((f) => f.life > 0);
+    compact(this.floatingTexts,this.labelsPool,55);
 
     // Let the hero walk on screen before scrolling. Keep more sight range ahead in combat.
     const marginX = Math.min(canvasW * 0.16, this.map.isTown ? 180 : 92);
@@ -2650,28 +2683,34 @@ export class DungeonCombatRuntime {
   // Cache one reverse BFS for all pursuing enemies until the player changes tile.
   private routeGoal = -1;
   private routes = new Int32Array(0);
-
-  private pathStep(m: MonsterEntity) {
-    const { width, height, tiles } = this.map;
-    const index = (x: number, y: number) => Math.floor(y / TILE_SIZE) * width + Math.floor(x / TILE_SIZE);
-    const goal = index(this.playerX, this.playerY);
-    if (goal !== this.routeGoal) {
-      this.routeGoal = goal;
-      const routes = this.routes = new Int32Array(width * height).fill(-1);
-      routes[goal] = goal;
-      const queue = [goal];
-      for (let i = 0; i < queue.length; i++) {
-        const cell = queue[i];
-        for (const next of [cell - 1, cell + 1, cell - width, cell + width]) {
-          if (routes[next] !== -1 || Math.abs(next % width - cell % width) > 1) continue;
-          const tile = tiles[Math.floor(next / width)][next % width];
-          if (tile === 'void' || tile === 'wall') continue;
-          routes[next] = cell;
-          queue.push(next);
-        }
+  private frontier=new Int32Array(0);
+  private head=0;
+  private tail=0;
+  private routeBudget=Number.POSITIVE_INFINITY;
+  private pathStep(m:MonsterEntity) {
+    const {width,height,tiles}=this.map;
+    const index=(x:number,y:number)=>Math.floor(y/TILE_SIZE)*width+Math.floor(x/TILE_SIZE);
+    const goal=index(this.playerX,this.playerY),here=index(m.x,m.y);
+    if(goal!==this.routeGoal){
+      this.routeGoal=goal;
+      if(this.routes.length!==width*height){
+        this.routes=new Int32Array(width*height);this.frontier=new Int32Array(width*height);
+      }
+      this.routes.fill(-1);this.routes[goal]=goal;
+      this.frontier[0]=goal;this.head=0;this.tail=1;
+    }
+    while(this.routes[here]<0&&this.head<this.tail&&this.routeBudget>0){
+      this.routeBudget--;
+      const cell=this.frontier[this.head++];
+      for(let i=0;i<4;i++){
+        const next=cell+(i===0?-1:i===1?1:i===2?-width:width);
+        if(this.routes[next]!==-1||Math.abs(next%width-cell%width)>1)continue;
+        const tile=tiles[Math.floor(next/width)][next%width];
+        if(tile==='void'||tile==='wall')continue;
+        this.routes[next]=cell;
+        this.frontier[this.tail++]=next;
       }
     }
-    const here = index(m.x, m.y);
     const next = this.routes[here];
     if (next < 0) return null;
     const center = (cell: number) => ({ x: (cell % width + 0.5) * TILE_SIZE, y: (Math.floor(cell / width) + 0.5) * TILE_SIZE });
@@ -2821,7 +2860,7 @@ export class DungeonCombatRuntime {
             const bullets = m.tpl.id === 'uber_azathoth' ? 16 : 10;
             for (let b = 0; b < bullets; b++) {
               const ba = (b / bullets) * Math.PI * 2 + this.totalTime;
-              this.projectiles.push({
+              this.launch({
                 id: `bprj_${this.seq++}`,
                 fromPlayer: false, source: m,
                 x: tg.x,
@@ -2836,8 +2875,7 @@ export class DungeonCombatRuntime {
                 chainLeft: 0,
                 aoeOnHit: 0,
                 life: 2.6,
-                color: m.tpl.projectileColor ?? '#ff5992',
-                hitIds: new Set()
+                color: m.tpl.projectileColor ?? '#ff5992'
               });
             }
           }
@@ -2862,7 +2900,7 @@ export class DungeonCombatRuntime {
           if (dist < 320) {
             m.attackCd = 1.65;
             const ang = Math.atan2(dy, dx);
-            this.projectiles.push({
+            this.launch({
               id: `eprj_${this.seq++}`,
               fromPlayer: false, source: m,
               x: m.x,
@@ -2877,8 +2915,7 @@ export class DungeonCombatRuntime {
               chainLeft: 0,
               aoeOnHit: 0,
               life: 2.2,
-              color: m.tpl.projectileColor ?? '#ff704d',
-              hitIds: new Set()
+              color: m.tpl.projectileColor ?? '#ff704d'
             });
           }
         } else if (dist <= m.tpl.radius + 26) {
@@ -2898,21 +2935,35 @@ export class DungeonCombatRuntime {
   }
 
   private updateProjectiles(dt: number, char: CharacterSave) {
-    for (const p of this.projectiles.slice()) {
+    const list=this.projectiles, total=list.length;
+    if(!total)return;
+    if(this.monsters.length>12&&list.some(p=>p.fromPlayer)){
+      this.indexed=this.monsters.length;
+      this.bodies.build(this.monsters,m=>m.tpl.radius);
+    }
+    // Newly created reactive shots start next tick.
+    for (let n=0;n<total;n++) {
+      const p=list[n];
       const count = Math.max(1, Math.ceil(Math.hypot(p.vx, p.vy) * dt / 5));
       for (let i = 0; i < count && p.life > 0; i++) this.stepProjectile(p, Math.min(p.life, dt / count), char);
     }
-    this.projectiles = this.projectiles.filter(p => p.life > 0);
+    this.indexed=0;
+    for(const p of list)if(p.life<=0){p.source=undefined;p.hitIds.clear()}
+    compact(list,this.spent,640);
   }
 
+  private candidates(p:ProjectileEntity,r:number,out:MonsterEntity[]){
+    // Splitting enemies can add new bodies during the same volley.
+    return this.indexed&&this.indexed===this.monsters.length?this.bodies.query(p.x,p.y,r,out):this.monsters;
+  }
   private stepProjectile(p: ProjectileEntity, dt: number, char: CharacterSave) {
       const nx = p.x + p.vx * dt, ny = p.y + p.vy * dt;
       p.life -= dt;
       if (!this.isWalkable(nx, ny, 3)) {
         if (p.fromPlayer && p.aoeOnHit > 0) {
           this.slashes.push({ x: p.x, y: p.y, angle: 0, radius: p.aoeOnHit, color: p.color, life: 0.2, maxLife: 0.2, fullCircle: true });
-          for (const m of this.monsters) {
-            if (this.clearPath(p.x, p.y, m.x, m.y) && m.hp > 0 && Math.hypot(m.x - p.x, m.y - p.y) <= p.aoeOnHit + m.tpl.radius) {
+          for (const m of this.candidates(p,p.aoeOnHit,this.splash)) {
+            if (m.hp > 0 && Math.hypot(m.x - p.x, m.y - p.y) <= p.aoeOnHit + m.tpl.radius && this.clearPath(p.x,p.y,m.x,m.y)) {
               this.projectileHit(p, m, char);
             }
           }
@@ -2926,15 +2977,15 @@ export class DungeonCombatRuntime {
       p.travelled = (p.travelled ?? 0) + Math.hypot(p.vx, p.vy) * dt;
       if (p.fromPlayer) {
         this.smashPropsNear(p.x, p.y, p.radius + 10, char);
-        for (const m of this.monsters) {
+        for (const m of this.candidates(p,p.radius,this.nearby)) {
           if (m.hp <= 0 || p.hitIds.has(m.id)) continue;
-          if (Math.hypot(m.x - p.x, m.y - p.y) <= p.radius + m.tpl.radius && this.clearPath(p.x, p.y, m.x, m.y)) {
+          if ((m.x-p.x)**2+(m.y-p.y)**2 <= (p.radius+m.tpl.radius)**2 && this.clearPath(p.x, p.y, m.x, m.y)) {
             p.hitIds.add(m.id);
             if (p.aoeOnHit > 0) {
               this.slashes.push({ x: p.x, y: p.y, angle: 0, radius: p.aoeOnHit, color: p.color, life: 0.22, maxLife: 0.22, fullCircle: true });
               this.feedback.emit(impactKind(p.element,false,false), p.x, p.y, p.aoeOnHit*2, 0.46);
               this.spawnParticles(p.x, p.y, p.color, 14, 130);
-              for (const near of this.monsters) {
+              for (const near of this.candidates(p,p.aoeOnHit,this.splash)) {
                 if (near.hp > 0 && Math.hypot(near.x - p.x, near.y - p.y) <= p.aoeOnHit + near.tpl.radius && this.clearPath(p.x, p.y, near.x, near.y)) {
                   this.projectileHit(p, near, char);
                 }
@@ -3014,7 +3065,7 @@ export class DungeonCombatRuntime {
             for (let s = 0; s < shots; s++) {
               const a = baseAng + (s - (shots - 1) / 2) * 0.14;
               const roll = this.rollPlayerDamage(z.element, z.ratio ?? 1, z.rune === 'sr_tr_r1', false, true);
-              this.projectiles.push({
+              this.launch({
                 id: `tprj_${this.seq++}`,
                 fromPlayer: true,
                 x: z.x,
@@ -3029,8 +3080,7 @@ export class DungeonCombatRuntime {
                 chainLeft: 0,
                 aoeOnHit: z.rune === 'sr_tr_r1' ? 45 : 0,
                 life: 1.1,
-                color: z.color,
-                hitIds: new Set()
+                color: z.color
               });
             }
           }
@@ -3087,28 +3137,25 @@ export class DungeonCombatRuntime {
 
   private spawnParticles(x: number, y: number, color: string, count: number, speed: number) {
     // Bound only decorative particles, never projectiles or attack telegraphs.
-    const limit = preferences.detail ? 320 : 96;
-    count = Math.min(limit - this.particles.length, preferences.detail ? count : Math.ceil(count / 3));
+    const limit = detail() ? [96,180,320,420][graphics.level] : 96;
+    count = Math.min(limit - this.particles.length, detail() ? count : Math.ceil(count / 3));
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = (0.3 + Math.random() * 0.7) * speed;
       const life = 0.25 + Math.random() * 0.35;
-      this.particles.push({
-        x,
-        y,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd,
-        size: 2 + Math.floor(Math.random() * 3),
-        color,
-        life,
-        maxLife: life
-      });
+      const pt=this.sparks.pop()??{} as Particle;
+      pt.x=x;pt.y=y;pt.vx=Math.cos(a)*spd;pt.vy=Math.sin(a)*spd;
+      pt.size=2+Math.floor(Math.random()*3);pt.color=color;pt.life=pt.maxLife=life;pt.gravity=0;
+      this.particles.push(pt);
     }
   }
 
   private addFloatingText(x: number, y: number, text: string, color: string, scale = 1) {
-    this.floatingTexts.push({ x, y, vy: -46, text, color, scale, life: 0.85, maxLife: 0.85 });
-    if (this.floatingTexts.length > 55) this.floatingTexts.shift();
+    const max=[18,32,55,55][graphics.level];
+    while(this.floatingTexts.length>=max)this.labelsPool.push(this.floatingTexts.shift()!);
+    const ft=this.labelsPool.pop()??{} as FloatingText;
+    ft.x=x;ft.y=y;ft.text=text;ft.vy=-46;ft.scale=scale;ft.color=color;ft.life=ft.maxLife=.85;
+    this.floatingTexts.push(ft);
   }
 
   public findNearestPrompt(): HudSnapshot['nearbyPrompt'] {
@@ -3194,33 +3241,20 @@ export class DungeonCombatRuntime {
   // ============================================================================
   // FIVE-LAYER HD-2D PIXEL & DYNAMIC TORCHLIGHT RENDER PIPELINE
   // ============================================================================
-  public render(ctx: CanvasRenderingContext2D, width: number, height: number, char: CharacterSave) {
-    ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = '#070609';
-    ctx.fillRect(0, 0, width, height);
-
-    const amplitude = cameraShake(this.shakeMag, preferences.shake);
-    const shakeX = Math.sin(this.totalTime * 92) * amplitude;
-    const shakeY = Math.cos(this.totalTime * 71) * amplitude;
-    const viewLeft = Math.floor(this.cameraX - width / 2) + Math.round(shakeX);
-    const viewTop = Math.floor(this.cameraY - height / 2) + Math.round(shakeY);
-    this.renderedView = { left: viewLeft, top: viewTop, width, height };
-
-    ctx.save();
-    ctx.translate(-viewLeft, -viewTop);
-
-    const startTx = Math.max(0, Math.floor(viewLeft / TILE_SIZE) - 1);
-    const endTx = Math.min(this.map.width - 1, Math.ceil((viewLeft + width) / TILE_SIZE) + 1);
-    const startTy = Math.max(0, Math.floor(viewTop / TILE_SIZE) - 1);
-    const endTy = Math.min(this.map.height - 1, Math.ceil((viewTop + height) / TILE_SIZE) + 1);
-
+  private terrain=new Map<number,HTMLCanvasElement>();
+  private loadedTiles=-1;
+  private bakeChunk(startTx:number,startTy:number){
+    const endTx=Math.min(this.map.width-1,startTx+7),endTy=Math.min(this.map.height-1,startTy+7);
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=TILE_SIZE*8;
+    const ctx=canvas.getContext('2d')!;
+    ctx.imageSmoothingEnabled=false;
+    ctx.translate(-startTx*TILE_SIZE,-startTy*TILE_SIZE);
     const biomeAssets = ASSET_MANIFEST.biomes[this.map.biome];
 
     // LAYER 1: Weathered Multi-Variant Floor Tiles, Decals, Hazards & 2.5D Wall Ambient Occlusion
     for (let ty = startTy; ty <= endTy; ty++) {
       for (let tx = startTx; tx <= endTx; tx++) {
-        const vis = this.map.visibility[ty][tx];
-        if (vis === 0) continue;
         const tile = this.map.tiles[ty][tx];
         const px = tx * TILE_SIZE;
         const py = ty * TILE_SIZE;
@@ -3247,18 +3281,6 @@ export class DungeonCombatRuntime {
               ctx.drawImage(dImg, px + 3, py + 3, TILE_SIZE - 6, TILE_SIZE - 6);
               ctx.globalAlpha = 1;
             }
-          }
-
-          // Glowing Hazard Pool (Magma / Acid / Frost)
-          if (tile === 'hazard') {
-            const pulse = 0.45 + 0.2 * Math.sin(this.totalTime * 4 + tx + ty);
-            ctx.fillStyle =
-              this.map.biome === 'magma'
-                ? `rgba(255, 68, 18, ${pulse})`
-                : this.map.biome === 'glacier'
-                  ? `rgba(77, 210, 255, ${pulse})`
-                  : `rgba(82, 240, 92, ${pulse})`;
-            ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, TILE_SIZE - 4);
           }
 
           // 2.5D Wall Corner Fake Ambient Occlusion Shadow!
@@ -3301,11 +3323,71 @@ export class DungeonCombatRuntime {
           }
         }
 
-        // Dim memory shroud on explored-but-out-of-sight tiles
-        if (vis === 1) {
-          ctx.fillStyle = 'rgba(5, 4, 9, 0.62)';
-          ctx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+
+      }
+    }
+    return canvas;
+  }
+
+  public render(ctx: CanvasRenderingContext2D, width: number, height: number, char: CharacterSave) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#070609';
+    ctx.fillRect(0, 0, width, height);
+
+    const amplitude = cameraShake(this.shakeMag, preferences.shake);
+    const shakeX = Math.sin(this.totalTime * 92) * amplitude;
+    const shakeY = Math.cos(this.totalTime * 71) * amplitude;
+    const viewLeft = Math.floor(this.cameraX - width / 2) + Math.round(shakeX);
+    const viewTop = Math.floor(this.cameraY - height / 2) + Math.round(shakeY);
+    this.renderedView = { left: viewLeft, top: viewTop, width, height };
+
+    ctx.save();
+    ctx.translate(-viewLeft, -viewTop);
+
+    const startTx = Math.max(0, Math.floor(viewLeft / TILE_SIZE) - 1);
+    const endTx = Math.min(this.map.width - 1, Math.ceil((viewLeft + width) / TILE_SIZE) + 1);
+    const startTy = Math.max(0, Math.floor(viewTop / TILE_SIZE) - 1);
+    const endTy = Math.min(this.map.height - 1, Math.ceil((viewTop + height) / TILE_SIZE) + 1);
+
+    // Bake static masonry by chunk. Fog of war and damaging tiles remain live.
+    if(this.loadedTiles!==assetCache.readyCount){
+      this.terrain.clear();this.loadedTiles=assetCache.readyCount;
+    }
+    for(let y=startTy&~7;y<=endTy;y+=8)for(let x=startTx&~7;x<=endTx;x+=8){
+      const id=y*this.map.width+x;
+      let tile=this.terrain.get(id);
+      if(!tile){
+        if(this.terrain.size>=64)this.terrain.delete(this.terrain.keys().next().value!);
+        tile=this.bakeChunk(x,y);this.terrain.set(id,tile);
+      }
+      ctx.drawImage(tile,x*TILE_SIZE,y*TILE_SIZE);
+    }
+    for(let ty=startTy;ty<=endTy;ty++){
+      let hidden=-1;
+      for(let tx=startTx;tx<=endTx+1;tx++){
+        const vis=tx<=endTx?this.map.visibility[ty][tx]:-1;
+        if(!vis){if(hidden===-1)hidden=tx;continue}
+        const px=tx*TILE_SIZE,py=ty*TILE_SIZE;
+        if(hidden!==-1){
+          ctx.fillStyle='#070609';ctx.fillRect(hidden*TILE_SIZE,py,(tx-hidden)*TILE_SIZE,TILE_SIZE);
+          hidden=-1;
         }
+        if(vis===-1)break;
+        const tile=this.map.tiles[ty][tx];
+          // Glowing Hazard Pool (Magma / Acid / Frost)
+          if (tile === 'hazard') {
+            const pulse = 0.45 + 0.2 * Math.sin(this.totalTime * 4 + tx + ty);
+            ctx.fillStyle =
+              this.map.biome === 'magma'
+                ? `rgba(255, 68, 18, ${pulse})`
+                : this.map.biome === 'glacier'
+                  ? `rgba(77, 210, 255, ${pulse})`
+                  : `rgba(82, 240, 92, ${pulse})`;
+            ctx.fillRect(px + 2, py + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+          }
+
+
+        if(vis===1){ctx.fillStyle='rgba(5,4,9,.62)';ctx.fillRect(px,py,TILE_SIZE,TILE_SIZE)}
       }
     }
 
@@ -3800,12 +3882,15 @@ export class DungeonCombatRuntime {
       ctx.restore();
     }
 
-    // Projectiles
+    // Dense volleys share one WebGL draw call. Always keep a 2D fallback.
+    if(!drawSalvo(ctx,this.projectiles,this.renderedView!,this.totalTime))
     for (const p of this.projectiles) {
+      const view=this.renderedView!;
+      if(p.x<view.left-110||p.y<view.top-110||p.x>view.left+view.width+110||p.y>view.top+view.height+110)continue;
       ctx.save();
       ctx.translate(p.x, p.y);
       ctx.rotate(Math.atan2(p.vy, p.vx));
-      if (p.fromPlayer && preferences.detail) {
+      if (p.fromPlayer && detail()) {
         ctx.fillStyle = p.color;
         for (let j = 1; j <= 5; ++j) {
           ctx.globalAlpha = (6-j)*0.12;
@@ -3854,8 +3939,9 @@ export class DungeonCombatRuntime {
     viewTop: number
   ) {
     // Low-res 1/2 scale lightmap gives ultra-fast 60FPS velvety atmospheric torchlight!
-    const lw = Math.max(320, Math.floor(width / 2));
-    const lh = Math.max(180, Math.floor(height / 2));
+    const divisor=[5,3,2,1.5][graphics.level];
+    const lw = Math.max(1, Math.floor(width/divisor));
+    const lh = Math.max(1, Math.floor(height/divisor));
     if (this.lightCanvas.width !== lw || this.lightCanvas.height !== lh) {
       this.lightCanvas.width = lw;
       this.lightCanvas.height = lh;
@@ -3868,9 +3954,9 @@ export class DungeonCombatRuntime {
 
     lctx.globalCompositeOperation = 'destination-out';
     const punchLight = (wx: number, wy: number, radius: number, strength = 0.95) => {
-      const sx = (wx - viewLeft) / 2;
-      const sy = (wy - viewTop) / 2;
-      const r = radius / 2;
+      const sx = (wx-viewLeft)/divisor;
+      const sy = (wy-viewTop)/divisor;
+      const r = radius/divisor;
       if (sx < -r || sx > lw + r || sy < -r || sy > lh + r) return;
       const g = lctx.createRadialGradient(sx, sy, r * 0.08, sx, sy, r);
       g.addColorStop(0, `rgba(0,0,0,${strength})`);
@@ -3882,7 +3968,7 @@ export class DungeonCombatRuntime {
       lctx.fill();
     };
 
-    this.feedback.light(punchLight);
+    if(graphics.level>1)this.feedback.light(punchLight);
     // Player Lantern
     const flicker = Math.sin(this.totalTime * 11) * 6;
     punchLight(this.playerX, this.playerY, 275 + flicker, 0.96);
@@ -3894,7 +3980,9 @@ export class DungeonCombatRuntime {
     }
 
     // Glowing Projectiles, Slashes & Legendary Loot Pillars illuminate nearby stone bricks!
+    let lights=[0,8,28,64][graphics.level];
     for (const p of this.projectiles) {
+      if(lights--<=0)break;
       punchLight(p.x, p.y, 88, 0.65);
     }
     for (const s of this.slashes) {

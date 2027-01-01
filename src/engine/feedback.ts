@@ -1,3 +1,4 @@
+import {detail,graphics} from './performance';
 import { fx } from '../data/embers.json';
 import { assetCache } from './assetsLoader';
 import { preferences } from './preferences';
@@ -42,7 +43,7 @@ export class Feedback {
   }
 
   public emit(kind: Kind, x: number, y: number, width: number, duration = 0.3, rotation = 0) {
-    const limit = preferences.detail ? 42 : 12;
+    const limit = detail() ? 42 : 12;
     if (this.bursts.length >= limit) this.bursts.shift();
     this.bursts.push({kind, x, y, width, duration, rotation, age: 0});
   }
@@ -70,7 +71,7 @@ export class Feedback {
   }
 
   public light(punch: (x: number, y: number, radius: number, strength: number) => void) {
-    if (!preferences.flashes || !preferences.detail) return;
+    if (!preferences.flashes || !detail()) return;
     for (const b of this.bursts.slice(-8)) {
       if (b.width >= 74) punch(b.x, b.y, b.width * 0.78, 0.6 * (1 - b.age / b.duration));
     }
@@ -79,12 +80,12 @@ export class Feedback {
 
 // Persistent drift, independent of gameplay RNG. The camera moves past the motes.
 export function drawMotes(ctx: CanvasRenderingContext2D, biome: BiomeId, t: number, left: number, top: number, w: number, h: number) {
-  if (!preferences.detail) return;
+  if (!detail()) return;
   const snow = biome === 'glacier', fire = biome === 'magma';
   const speed = snow ? 43 : fire ? -38 : biome === 'fungal' ? -12 : 6;
   ctx.save();
   ctx.fillStyle = weather[biome];
-  for (let i = 1; i <= Math.min(86, w * h / 16000); ++i) {
+  for (let i = 1; i <= Math.min(graphics.level===1?25:86, w * h / 16000); ++i) {
     const x = i * 347.17 + Math.sin(t + i) * 9 + (snow ? t * 14 : 0) - left * 0.45;
     const y = i * i * 19.23 + t * speed * (0.6 + i % 6 / 7) - top * 0.45;
     ctx.globalAlpha = 0.27 + 0.19 * Math.sin(i * 5 + t * 1.6);
