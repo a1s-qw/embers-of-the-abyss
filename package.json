@@ -1,13 +1,14 @@
 {
   "name": "embers-of-the-abyss",
   "private": true,
-  "version": "4.0.0",
+  "version": "4.2.0",
   "type": "module",
   "scripts": {
     "test": "node --test tests/runtime.test.cjs",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "start": "node server.js"
+    "start": "node server.js",
+    "desktop": "npm run build && cargo build --release --manifest-path src-tauri/Cargo.toml --locked"
   },
   "dependencies": {
     "express": "^4.21.2",
