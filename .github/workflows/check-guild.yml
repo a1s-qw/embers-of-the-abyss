@@ -1,0 +1,36 @@
+name: Verify 3.2.1
+on:
+  push:
+    branches: [codex/wasd-321]
+permissions:
+  contents: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - run: npm test
+        id: tests
+      - name: Browser controls and guild journey
+        if: success() || steps.tests.outcome == 'failure'
+        run: |
+          npm install --no-save --no-audit --no-fund playwright-core@1.55.0
+          node server.js &
+          node tests/keyboard.mjs
+          node tests/guild.mjs
+      - name: Package tested client
+        run: |
+          cd dist
+          sha256sum index.html assets/*.js assets/*.css > checksums.txt
+          cd ..
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f dist/index.html dist/checksums.txt dist/assets/*.js dist/assets/*.css
+          git commit -m "Package tested 3.2.1 browser build"
+          git push origin HEAD:refs/heads/codex/wasd-321
