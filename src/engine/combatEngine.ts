@@ -344,6 +344,12 @@ const CAST_HEALS: Record<string, number> = {
   ar_msd_r2: 0.15, sr_tb_r3: 0.16, sr_ww_r1: 0.22
 };
 
+// Camera motion is cosmetic. Respect the saved slider, including zero, and
+// limit even an ultimate to five CSS pixels per axis at maximum strength.
+export function cameraShake(magnitude:number, strength:number) {
+  return Math.min(5, Math.max(0,magnitude)*0.6)*strength/100;
+}
+
 export class DungeonCombatRuntime {
   public map: DungeonMap;
   public expedition:Expedition;
@@ -1180,7 +1186,7 @@ export class DungeonCombatRuntime {
         const hits=this.hitMonstersInCone(this.playerX,this.playerY,angle,rad,style.half,element,ratio,true,char);
         if(hand==='axe' && hits){
           this.feedback.emit('smash',this.playerX+Math.cos(angle)*52,this.playerY+Math.sin(angle)*52,105,.28);
-          this.hitstopTimer=Math.max(this.hitstopTimer,this.feedback.stop(.044));
+          this.hitstopTimer=Math.max(this.hitstopTimer,this.feedback.stop(.032));
           this.shakeMag=Math.max(this.shakeMag,4);
         }
         if(runeProjBonus>0 && specialTag!=='sword_wave'){
@@ -1267,7 +1273,7 @@ export class DungeonCombatRuntime {
         this.slashes.push({ x: cx, y: cy, angle: 0, radius: rad, color, life: 0.28, maxLife: 0.28, fullCircle: true });
         this.spawnParticles(cx, cy, color, 26, 175);
         const hits = this.hitMonstersInRadius(cx, cy, rad, element, ratio, !isRangedSlam, char);
-        if (hits > 0) this.hitstopTimer = Math.max(this.hitstopTimer, this.feedback.stop(0.055));
+        if (hits > 0) this.hitstopTimer = Math.max(this.hitstopTimer, this.feedback.stop(0.04));
         if (this.castRune === 'vg_ham_r2') {
           this.aftershocks.push({ x: cx, y: cy, radius: rad, ratio, element, due: this.totalTime + 0.32 });
         }
@@ -1714,7 +1720,7 @@ export class DungeonCombatRuntime {
       this.feedback.emit(kind, m.x, m.y+5, isCrit ? 104 : kind === 'hit' ? 54 : 78, isCrit ? 0.36 : 0.25);
       soundEngine.playHit(isCrit, material, m.x-this.playerX);
       if (isCrit) {
-        this.hitstopTimer = Math.max(this.hitstopTimer, this.feedback.stop(0.036));
+        this.hitstopTimer = Math.max(this.hitstopTimer, this.feedback.stop(0.024));
         this.shakeMag = Math.max(this.shakeMag, 3.5);
       }
     }
@@ -1865,7 +1871,7 @@ export class DungeonCombatRuntime {
     const boss = m.tier === 'boss';
     this.feedback.emit(m.frozenTimer > 0 ? 'frost' : 'death', m.x, m.y+10, boss ? 204 : 78, boss ? 0.88 : 0.38);
     if (boss) {
-      if (preferences.stop) this.hitstopTimer = 0.105;
+      if (preferences.stop) this.hitstopTimer = 0.07;
       this.shakeMag = Math.max(this.shakeMag, 9);
     }
     this.bloodDecals.push({ x: m.x, y: m.y + 6, color: 'rgba(115, 18, 24, 0.55)', size: 10 + Math.random() * 8 });
@@ -2467,7 +2473,7 @@ export class DungeonCombatRuntime {
     if (this.dashCd > 0) this.dashCd = Math.max(0, this.dashCd - clampedDt);
     if (this.iframeTimer > 0) this.iframeTimer = Math.max(0, this.iframeTimer - clampedDt);
     if (this.swingAnim > 0) this.swingAnim = Math.max(0, this.swingAnim - clampedDt);
-    if (this.shakeMag > 0) this.shakeMag = Math.max(0, this.shakeMag - clampedDt * 24);
+    if (this.shakeMag > 0) this.shakeMag = Math.max(0, this.shakeMag - clampedDt * 34);
     if (this.bannerMsg) {
       this.bannerMsg.timer -= clampedDt;
       if (this.bannerMsg.timer <= 0) this.bannerMsg = null;
@@ -3080,6 +3086,9 @@ export class DungeonCombatRuntime {
   }
 
   private spawnParticles(x: number, y: number, color: string, count: number, speed: number) {
+    // Bound only decorative particles, never projectiles or attack telegraphs.
+    const limit = preferences.detail ? 320 : 96;
+    count = Math.min(limit - this.particles.length, preferences.detail ? count : Math.ceil(count / 3));
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = (0.3 + Math.random() * 0.7) * speed;
@@ -3190,11 +3199,11 @@ export class DungeonCombatRuntime {
     ctx.fillStyle = '#070609';
     ctx.fillRect(0, 0, width, height);
 
-    const amplitude = this.shakeMag * preferences.shake / 100;
-    const shakeX = Math.sin(this.totalTime * 163) * amplitude;
-    const shakeY = Math.cos(this.totalTime * 117) * amplitude;
-    const viewLeft = Math.floor(this.cameraX - width / 2 + shakeX);
-    const viewTop = Math.floor(this.cameraY - height / 2 + shakeY);
+    const amplitude = cameraShake(this.shakeMag, preferences.shake);
+    const shakeX = Math.sin(this.totalTime * 92) * amplitude;
+    const shakeY = Math.cos(this.totalTime * 71) * amplitude;
+    const viewLeft = Math.floor(this.cameraX - width / 2) + Math.round(shakeX);
+    const viewTop = Math.floor(this.cameraY - height / 2) + Math.round(shakeY);
     this.renderedView = { left: viewLeft, top: viewTop, width, height };
 
     ctx.save();

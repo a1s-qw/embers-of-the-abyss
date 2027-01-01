@@ -878,3 +878,28 @@ test('the six artifact powers affect real casts, movement or hit resolution',()=
     }
   }
 });
+
+test('camera keeps the off setting and caps heavy hits even at maximum strength',()=>{
+  const {cameraShake}=mod('engine/combatEngine');
+  assert.equal(cameraShake(12,0),0);
+  assert.equal(cameraShake(12,100),5);
+  assert.equal(cameraShake(12,65),3.25);
+  assert.ok(cameraShake(3.5,65)<1.4);
+  const {rt,c}=setup();
+  rt.shakeMag=8;
+  for(let i=0;i<5;i++)rt.update(.05,c,1280,720);
+  assert.equal(rt.shakeMag,0);
+});
+test('dense impact particles stay bounded and expire in both detail modes',()=>{
+  const {preferences}=mod('engine/preferences'),old=preferences.detail;
+  try{
+    for(const detail of [true,false]){
+      preferences.detail=detail;
+      const {rt,c}=setup();
+      for(let i=0;i<500;i++)rt.spawnParticles(0,0,'#fff',42,230);
+      assert.equal(rt.particles.length,detail?320:96);
+      for(let i=0;i<15;i++)rt.update(.05,c,1280,720);
+      assert.equal(rt.particles.length,0);
+    }
+  }finally{preferences.detail=old}
+});
