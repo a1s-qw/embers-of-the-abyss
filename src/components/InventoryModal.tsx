@@ -1,3 +1,4 @@
+import { breakdown, salvage } from '../engine/contracts';
 import React, { useState } from 'react';
 import { BAG_CAPACITY, STASH_CAPACITY, sortBag } from '../engine/adventure';
 import { CURRENCY_DEFS, evaluateRuneword } from '../data/affixesAndLoot';
@@ -136,61 +137,20 @@ export const InventoryModal: React.FC<Props> = ({
     }));
   };
 
-  const salvageItem = (target: EquipmentItem) => {
-    if (target.locked) return;
-    if (target.sockets.some(Boolean) && !window.confirm('分解会同时销毁镶嵌物。确认分解？')) return;
+  const plan=breakdown(char);
+  const dismantle=(target?:EquipmentItem)=>{
+    if (pendingSocket || (!target && filtered)) return;
+    const p=target ? breakdown(char,new Set([target.uid])) : plan;
+    if(!p.items.length) return;
+    if(!window.confirm('分解 '+p.items.length+' 件未锁定装备？其中套装、暗金与符文之语共 '+p.valuable+' 件。\n'+
+      p.summary+'\n已穿戴、仓库、地图石和锁定物品会保留。分解后无法撤销。')) return;
+    const ids=new Set(p.items.map(i=>i.uid));
+    onMutateAccount(a=>salvage(a,ids));
     soundEngine.playCraft();
-    const dustGain =
-      target.rarity === 'legendary' || target.rarity === 'set'
-        ? 28
-        : target.rarity === 'rare'
-          ? 9
-          : target.rarity === 'magic'
-            ? 4
-            : 2;
-    onMutateAccount((prev) => ({
-      ...prev,
-      currencies: { ...prev.currencies, dust: prev.currencies.dust + dustGain },
-      characters: prev.characters.map((c) =>
-        c.id === char.id ? { ...c, inventory: c.inventory.filter((x) => x.uid !== target.uid) } : c
-      )
-    }));
     setSelectedItem(null);
+    setNotice('已分解 '+p.items.length+' 件，获得 '+p.summary);
   };
 
-  const batchSalvage = (maxRarity: 'magic' | 'rare') => {
-    if (filtered || pendingSocket) return;
-    if (maxRarity === 'rare' && !window.confirm('分解所有未保护的白、蓝、黄装？此操作不可撤销。')) return;
-    let dustTotal = 0;
-    onMutateAccount((prev) => {
-      const nextChars = prev.characters.map((c) => {
-        if (c.id !== char.id) return c;
-        const kept: EquipmentItem[] = [];
-        for (const itm of c.inventory) {
-          const isGreySocketBase = itm.maxSockets >= 2;
-          const canSalvage =
-            !itm.locked &&
-            !itm.isMapStone &&
-            !isGreySocketBase &&
-            !itm.sockets.some(Boolean) &&
-            (itm.rarity === 'common' || itm.rarity === 'magic' || (maxRarity === 'rare' && itm.rarity === 'rare'));
-          if (canSalvage) {
-            dustTotal += itm.rarity === 'rare' ? 9 : itm.rarity === 'magic' ? 4 : 2;
-          } else {
-            kept.push(itm);
-          }
-        }
-        return { ...c, inventory: kept };
-      });
-      if (dustTotal > 0) soundEngine.playCraft();
-      return {
-        ...prev,
-        currencies: { ...prev.currencies, dust: prev.currencies.dust + dustTotal },
-        characters: nextChars
-      };
-    });
-    setSelectedItem(null);
-  };
 
   const insertSocketIntoItem = (target: EquipmentItem, fromEquip?: EquipSlot) => {
     if (!pendingSocket) return;
@@ -343,12 +303,9 @@ export const InventoryModal: React.FC<Props> = ({
             <h3 style={{ margin:0 }}>装备行囊 ({char.inventory.length}/{BAG_CAPACITY})</h3>
             <button className="menu-btn" onClick={organize}>一键整理</button>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <button disabled={filtered || !!pendingSocket} className="rpg-btn" style={{ padding: '4px 9px', fontSize: '0.75rem' }} onClick={() => batchSalvage('magic')}>
-                    批量分解白/蓝装 (保留多孔底材和镶嵌装)
-                  </button>
-                  <button disabled={filtered || !!pendingSocket} className="rpg-btn" style={{ padding: '4px 9px', fontSize: '0.75rem' }} onClick={() => batchSalvage('rare')}>
-                    批量分解含黄装
-                  </button>
+                  <button disabled={filtered || !!pendingSocket || !plan.items.length} className="rpg-btn danger"
+                    title={'只分解背包内未锁定装备，保留地图石并退还镶嵌物。'+plan.summary}
+                    onClick={()=>dismantle()}>一键分解未锁定装备（{plan.items.length}）</button>
                 </div>
               </div>
 
@@ -491,9 +448,9 @@ export const InventoryModal: React.FC<Props> = ({
                       {selectedItem.item.locked ? '解锁' : '🔒锁定防分解'}
                     </button>
 
-                    {!selectedItem.fromEquip && !selectedItem.item.locked && (
-                      <button className="rpg-btn danger" onClick={() => salvageItem(selectedItem.item)}>
-                        分解为魔尘
+                    {!selectedItem.fromEquip && !selectedItem.item.locked && !selectedItem.item.isMapStone && (
+                      <button className="rpg-btn danger" disabled={!!pendingSocket} onClick={() => dismantle(selectedItem.item)}>
+                        分解为材料
                       </button>
                     )}
                   </div>

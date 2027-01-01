@@ -1,3 +1,4 @@
+import { category, styles } from '../engine/weapons';
 import React from 'react';
 import { formatStatLine, ITEM_SETS } from '../data/affixesAndLoot';
 import { compareEquipDelta } from '../engine/statsCalc';
@@ -59,6 +60,9 @@ export const ItemTooltip: React.FC<Props> = ({ item, char, difficulty, isEquippe
         </div>
       </div>
 
+      {item.slot==='mainHand' && category(item) && <div style={{color:styles[category(item)!].color}}>
+        基础攻击 · {styles[category(item)!].attack} ｜ {styles[category(item)!].desc}
+      </div>}
       {/* Base Weapon Damage or Armor */}
       {item.baseWeaponMin !== undefined && item.baseWeaponMax !== undefined && (
         <div style={{ marginBottom: 4 }}>

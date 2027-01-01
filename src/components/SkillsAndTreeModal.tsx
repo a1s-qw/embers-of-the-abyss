@@ -1,3 +1,4 @@
+import { adapt, weapon } from '../engine/weapons';
 import React, { useMemo, useState } from 'react';
 import { formatStatLine } from '../data/affixesAndLoot';
 import { ALL_SKILLS, ASCENDANCIES, CLASS_META, PASSIVE_MAP, PASSIVE_TREE } from '../data/skillsData';
@@ -18,7 +19,7 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
   const [tab, setTab] = useState<'skills' | 'tree'>(initialTab);
   const enigma = hasEnigma(char);
   const classSkills = useMemo(() => ALL_SKILLS.filter(s =>
-    s.classId === char.classId || (enigma && s.id === 'ar_blink')), [char.classId, enigma]);
+    s.classId === char.classId || (enigma && s.id === 'ar_blink')).map(s=>adapt(s,weapon(char))), [char.classId, char.equipment.mainHand, enigma]);
   const [selectedSkillId, setSelectedSkillId] = useState<string>(classSkills[0]?.id ?? '');
   const [hoveredNode, setHoveredNode] = useState<PassiveNodeDef | null>(PASSIVE_MAP['core_origin'] ?? null);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -264,7 +265,7 @@ export const SkillsAndTreeModal: React.FC<Props> = ({ initialTab, char, onMutate
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 6 }}>
                     {HOTBAR_LABELS.map((lbl, idx) => {
-                      const curSk = ALL_SKILLS.find((s) => s.id === char.hotbar[idx]);
+                      const curSk = classSkills.find((s) => s.id === char.hotbar[idx]);
                       return (
                         <button
                           key={lbl}

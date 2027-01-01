@@ -1,3 +1,6 @@
+import { ContractBoard } from './components/ContractBoard';
+import { arena,jobs,payRitual,periods,ready } from './engine/contracts';
+import { adapt,weapon } from './engine/weapons';
 import { Journey, Settings, Survey } from './components/AdventureHUD';
 import { GUIDE_DONE } from './engine/adventure';
 import React, { useEffect, useRef, useState } from 'react';
@@ -32,6 +35,7 @@ import { hasEnigma } from './engine/statsCalc';
 
 type ActiveModal =
   | null
+  | { type:'board'; start:'任务'|'主城商城'|'召唤祭坛' }
   | { type: 'survey' | 'settings' }
   | { type: 'inventory' }
   | { type: 'skills'; tab: 'skills' | 'tree' }
@@ -333,6 +337,11 @@ export const App: React.FC = () => {
         setModal((m) => (m ? null : m));
         return;
       }
+      if (actionCode==='KeyJ'){
+        e.preventDefault();
+        setModal(m=>m?.type==='board'?null:{type:'board',start:'任务'});
+        return;
+      }
       if (actionCode === 'KeyI' || actionCode === 'KeyB') {
         e.preventDefault();
         setModal((m) => (m?.type === 'inventory' ? null : { type: 'inventory' }));
@@ -598,7 +607,7 @@ export const App: React.FC = () => {
           <header className="title-header">
             <h1>深渊余烬：像素刷宝录</h1>
             <div className="title-subtitle">
-              EMBERS OF THE ABYSS　/　3.1 深渊回响 · 三大职业升华 × 36技能108符文 × 124分阶词缀与30符文之语 × 百级异界终局
+              EMBERS OF THE ABYSS　/　3.2 契印狩猎 · 三大职业升华 × 36技能108符文 × 124分阶词缀与30符文之语 × 百级异界终局
             </div>
           </header>
 
@@ -770,7 +779,7 @@ export const App: React.FC = () => {
               </button>
 
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.55, marginTop: 'auto' }}>
-                操作指南：<code>Tab</code> 地图导航 ｜ <code>O</code> 设置 ｜ <code>↑ ↓ ← →</code> 移动 ｜ <code>左键</code>、<code>右键 / X</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
+                操作指南：<code>J</code> 任务与召唤 ｜ <code>Tab</code> 地图导航 ｜ <code>O</code> 设置 ｜ <code>↑ ↓ ← →</code> 移动 ｜ <code>左键</code>、<code>右键 / X</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
               </div>
             </section>
           </div>
@@ -779,6 +788,8 @@ export const App: React.FC = () => {
     );
   }
 
+  const ledger=periods(activeChar);
+  const available=jobs.filter(j=>ready(ledger[j.period],j)).length+(activeChar.uncollected?.length??0);
   const classMeta = CLASS_META[activeChar.classId];
   const hpPct = hud ? Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100)) : 100;
   const mpPct = hud ? Math.max(0, Math.min(100, (hud.mp / Math.max(1, hud.maxMp)) * 100)) : 100;
@@ -982,6 +993,10 @@ export const App: React.FC = () => {
         </div>
 
         <div className="quick-menu-bar">
+          <button className="menu-btn" style={{color:available?'#ffe183':undefined}} onClick={()=>setModal({type:'board',start:'任务'})}>
+            任务 [J]{available?' · '+available:''}
+          </button>
+          {runtimeRef.current?.map.isTown && <button className="menu-btn" onClick={()=>setModal({type:'board',start:'召唤祭坛'})}>商城 / 召唤</button>}
           <button className="menu-btn" onClick={() => setModal({type:'survey'})}>地图 [Tab]</button>
           <button className="menu-btn" onClick={() => setModal({type:'settings'})}>设置 [O]</button>
           <button className="menu-btn" onClick={() => setModal({ type: 'inventory' })}>
@@ -1070,7 +1085,8 @@ export const App: React.FC = () => {
         <div className="center-console">
           <div className="console-row">
             {['左键', '右键/X', '1', '2', '3', '4'].map((keyLbl, idx) => {
-              const sk = ALL_SKILLS.find((s) => s.id === activeChar.hotbar[idx]);
+              const baseSkill=ALL_SKILLS.find(s=>s.id===activeChar.hotbar[idx]);
+              const sk=baseSkill && adapt(baseSkill,weapon(activeChar));
               const cd = hud?.skillCds[idx] ?? 0;
               const granted = sk?.id === 'ar_blink' && hasEnigma(activeChar);
               const locked = sk && !granted && (activeChar.level < sk.unlockCharLvl || sk.classId !== activeChar.classId);
@@ -1159,6 +1175,20 @@ export const App: React.FC = () => {
         <Survey rt={runtimeRef.current} close={()=>setModal(null)} paint={drawMinimap} />}
       {runtimeRef.current && modal?.type === 'settings' &&
         <Settings rt={runtimeRef.current} close={()=>setModal(null)} />}
+      {modal?.type==='board' && runtimeRef.current &&
+        <ContractBoard account={account} char={activeChar} town={runtimeRef.current.map.isTown}
+          start={modal.start} close={()=>setModal(null)} mutate={mutateAccount}
+          summon={id=>{
+            const current=accountRef.current, rt=runtimeRef.current;
+            if(!rt?.map.isTown || current.activeCharId!==activeChar.id) return;
+            const next=payRitual(current,id,true);
+            if(current===next) return;
+            const hero=next.characters.find(c=>c.id===next.activeCharId)!;
+            const map=arena(id,hero.level,rt.map.difficulty);
+            loadMapIntoRuntime(map,hero);
+            mutateAccount(()=>next);
+            setModal(null);
+          }} />}
       {/* MODALS */}
       {modal?.type === 'inventory' && (
         <InventoryModal

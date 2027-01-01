@@ -237,7 +237,10 @@ export const ITEM_BASES: ItemBaseDef[] = [
   { id: 'bo_1', name: '疾行旅靴', slot: 'boots', minILvl: 1, iconList: ASSET_MANIFEST.items.boots, armor: 28, maxSockets: 1, implicit: { stat: 'moveSpeed', value: 12 } },
   { id: 'bo_2', name: '凌风翼靴', slot: 'boots', minILvl: 46, iconList: ASSET_MANIFEST.items.boots, armor: 140, maxSockets: 2, implicit: { stat: 'moveSpeed', value: 24 } },
   { id: 'am_1', name: '星辉护符', slot: 'amulet', minILvl: 1, iconList: ASSET_MANIFEST.items.amulets, armor: 0, maxSockets: 1, implicit: { stat: 'allStats', value: 10 } },
-  { id: 'rg_1', name: '曜石指环', slot: 'ringLeft', minILvl: 1, iconList: ASSET_MANIFEST.items.rings, armor: 0, maxSockets: 1, implicit: { stat: 'allRes', value: 8 } }
+  { id: 'rg_1', name: '曜石指环', slot: 'ringLeft', minILvl: 1, iconList: ASSET_MANIFEST.items.rings, armor: 0, maxSockets: 1, implicit: { stat: 'allRes', value: 8 } },
+  { id:'sc_1', name:'残月战镰', slot:'mainHand', weaponCategory:'scythe', minILvl:1,
+    iconList:[ASSET_MANIFEST.items.uniques_weapon[11]], wMin:10, wMax:19, atkRate:1.14, maxSockets:4,
+    implicit:{stat:'lifeOnHit',value:2} }
 ];
 
 // ============================================================================
@@ -505,6 +508,7 @@ export const RUNEWORDS: RunewordDef[] = [
 export interface ItemSetDef {
   id: string;
   name: string;
+  ritualOnly?: boolean;
   classAffinity?: ClassId;
   bonus2Desc: string;
   bonus2: Partial<Record<StatKey, number>>;
@@ -514,6 +518,27 @@ export interface ItemSetDef {
 }
 
 export const ITEM_SETS: ItemSetDef[] = [
+  {
+    id:'ash_oath', name:'熔心誓卫', ritualOnly:true,
+    bonus2Desc:'生命 +18%，近战伤害 +30%', bonus2:{incHp:18,incMelee:30},
+    bonus4Desc:'击中回复 8 点生命，范围半径 +25%，压碎打击 +12%', bonus4:{lifeOnHit:8,areaRadius:25,crushingBlow:12},
+    pieces:[{slot:'helm',name:'誓卫·炽冠',baseIdx:24},{slot:'armor',name:'誓卫·焰甲',baseIdx:27},
+      {slot:'gloves',name:'誓卫·烙铁',baseIdx:33},{slot:'boots',name:'誓卫·余烬',baseIdx:35}]
+  },
+  {
+    id:'winter_star', name:'冬夜星仪', ritualOnly:true,
+    bonus2Desc:'施法速度 +25%，魔力每秒恢复 +8', bonus2:{castSpeed:25,mpRegen:8},
+    bonus4Desc:'冰霜与混沌伤害各 +70%，技能等级 +2，额外连锁 +1', bonus4:{incCold:70,incChaos:70,allSkills:2,chainCount:1},
+    pieces:[{slot:'helm',name:'冬夜·月冕',baseIdx:25},{slot:'armor',name:'冬夜·星袍',baseIdx:28},
+      {slot:'gloves',name:'冬夜·流光',baseIdx:33},{slot:'amulet',name:'冬夜·冰镜',baseIdx:37}]
+  },
+  {
+    id:'briar_hunt', name:'棘影猎群', ritualOnly:true,
+    bonus2Desc:'移动速度 +16%，投射物伤害 +35%', bonus2:{moveSpeed:16,incProj:35},
+    bonus4Desc:'额外投射物 +2，中毒几率 +30%，持续伤害 +65%', bonus4:{projCount:2,poisonChance:30,incDot:65},
+    pieces:[{slot:'helm',name:'棘影·猎目',baseIdx:24},{slot:'belt',name:'棘影·索环',baseIdx:31},
+      {slot:'gloves',name:'棘影·尖刺',baseIdx:33},{slot:'boots',name:'棘影·潜踪',baseIdx:35}]
+  },
   {
     id: 'set_immortal_king',
     name: '不朽君王战铠',
@@ -734,7 +759,7 @@ export const UNIQUE_ITEMS: UniqueItemDef[] = [
   { id: 'u_eschuta', name: '艾斯屈塔的脾气', slot: 'mainHand', weaponCategory: 'staff', minILvl: 48, icon: ASSET_MANIFEST.items.staves[2], powerText: '【暗金机制】雷火双修极限施法速度+45%，全技能+2，暴击触发元素新星', bonuses: { allSkills: 2, castSpeed: 45, incFire: 115, incLightning: 115, cocNova: 28 } },
   { id: 'u_mang_song', name: '梅格之歌的教训', slot: 'mainHand', weaponCategory: 'staff', minILvl: 75, icon: ASSET_MANIFEST.items.staves[3], powerText: '【暗金机制】全技能+4！三系元素抗性大幅穿透+32%', bonuses: { allSkills: 4, elePen: 32, castSpeed: 35, cdr: 22, mpRegen: 30 } },
   { id: 'u_star_orbit', name: '环宇星轨·秘法权杖', slot: 'mainHand', weaponCategory: 'staff', minILvl: 14, icon: UW[10 % UW.length], powerText: '【暗金机制】额外投射物+2，技能范围+25%，魔力回复源源不绝', bonuses: { projCount: 2, areaRadius: 25, incElemental: 75, mpRegen: 18 } },
-  { id: 'u_reaper_toll', name: '死神丧钟·夺魂镰', slot: 'mainHand', weaponCategory: 'axe', minILvl: 56, icon: UW[11 % UW.length], powerText: '【暗金机制】衰老诅咒破甲+40%，超高生命偷取+12%，暴击率+16%', bonuses: { incPhys: 165, armorPen: 40, lifeSteal: 12, critChance: 16, atkSpeed: 25 } },
+  { id: 'u_reaper_toll', name: '死神丧钟·夺魂镰', slot: 'mainHand', weaponCategory: 'scythe', minILvl: 56, icon: UW[11 % UW.length], powerText: '【暗金机制】衰老诅咒破甲+40%，超高生命偷取+12%，暴击率+16%', bonuses: { incPhys: 165, armorPen: 40, lifeSteal: 12, critChance: 16, atkSpeed: 25 } },
 
   // Offhands (8)
   { id: 'u_stormshield', name: '暴风之盾·统御者大盾', slot: 'offHand', minILvl: 45, icon: ASSET_MANIFEST.items.shields[0], powerText: '【暗金机制】传奇物免盾！总护甲+120%，格挡率+28%，最大全抗+4%', bonuses: { incArmor: 120, armor: 320, blockChance: 28, maxAllRes: 4, coldRes: 50 } },
@@ -950,6 +975,19 @@ export function evaluateRuneword(item: EquipmentItem): EquipmentItem {
   return item;
 }
 
+export function ritualReward(setId: string, c: import('../types/game').CharacterSave): EquipmentItem {
+  const set = ITEM_SETS.find(s=>s.ritualOnly && s.id===setId)!;
+  const owned = [...Object.values(c.equipment), ...c.inventory, ...(c.uncollected ?? [])];
+  const missing = set.pieces.filter(p=>!owned.some(i=>i?.setId===setId && i.slot===p.slot));
+  const choices = missing.length ? missing : set.pieces;
+  const piece = choices[Math.floor(Math.random()*choices.length)];
+  const base = ITEM_BASES[piece.baseIdx];
+  const item = generateEquipment({iLvl:c.level, classId:c.classId, magicFind:0,
+    forceRarity:'rare',forceSlot:piece.slot,forceBaseId:base.id});
+  return {...item, rarity:'set', name:piece.name, setId, setName:set.name, locked:true,
+    affixes:rollAffixesForRarity(piece.slot,c.level,'set')};
+}
+
 export function generateEquipment(opts: {
   iLvl: number;
   classId: ClassId;
@@ -1024,7 +1062,7 @@ export function generateEquipment(opts: {
   // Handle Set Item
   const matchesSlot = (slot: EquipSlot) => !forceSlot || slot === forceSlot ||
     (forceSlot.startsWith('ring') && slot.startsWith('ring'));
-  const sets = ITEM_SETS.filter(s => s.pieces.some(p => matchesSlot(p.slot)));
+  const sets = ITEM_SETS.filter(s => !s.ritualOnly && s.pieces.some(p => matchesSlot(p.slot)));
   if (rarity === 'set' && (!sets.length || iLvl < 12)) rarity = 'rare';
   if (rarity === 'set') {
     const matchingSets = sets.filter(s => !smartMatch || !s.classAffinity || s.classAffinity === classId);

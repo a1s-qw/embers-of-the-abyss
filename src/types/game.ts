@@ -26,7 +26,7 @@ export type EquipSlot =
 
 export type ItemRarity = 'common' | 'magic' | 'rare' | 'set' | 'legendary' | 'runeword';
 
-export type WeaponCategory = 'sword' | 'axe' | 'dagger' | 'bow' | 'staff';
+export type WeaponCategory = 'sword' | 'axe' | 'dagger' | 'bow' | 'staff' | 'scythe';
 
 export type ElementType = 'physical' | 'fire' | 'cold' | 'lightning' | 'poison' | 'chaos';
 
@@ -317,7 +317,19 @@ export interface ComputedStats {
   activeKeystones: Set<string>;
 }
 
+export type Sigil = 'ember' | 'frost' | 'thorn';
+export interface ContractPeriod {
+  key: number;
+  kills: number;
+  bosses: number;
+  salvaged: number;
+  rituals: number;
+  claimed: string[];
+}
 export interface CharacterSave {
+  sigils?: Record<Sigil, number>;
+  contracts?: { day: ContractPeriod; week: ContractPeriod };
+  uncollected?: EquipmentItem[];
   trainingStep?: number;
   trainingReward?: boolean;
   id: string;

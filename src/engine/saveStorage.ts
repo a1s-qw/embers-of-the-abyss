@@ -111,6 +111,7 @@ function readAccount(parsed: AccountSaveState): AccountSaveState | null {
         !item.affixes.every(a => a && Object.hasOwn(STAT_LABELS, a.stat) && Number.isFinite(a.value))) {
       throw new Error('Invalid equipment');
     }
+    if (item.uniqueId === 'u_reaper_toll') item.weaponCategory = 'scythe';
     return evaluateRuneword(item);
   };
   for (const c of parsed.characters) {
@@ -119,6 +120,10 @@ function readAccount(parsed: AccountSaveState): AccountSaveState | null {
         !Array.isArray(c.allocatedPassives) || !c.unlockedFloorByDiff || !Array.isArray(c.socketablesBag) ||
         !c.equipment || !Array.isArray(c.inventory)) return null;
     c.inventory = c.inventory.map(normalize);
+    if (c.uncollected) c.uncollected = c.uncollected.map(normalize);
+    if (c.sigils && !['ember','frost','thorn'].every(k=>Number.isSafeInteger(c.sigils?.[k as keyof typeof c.sigils]) && c.sigils![k as keyof typeof c.sigils]>=0)) return null;
+    if (c.contracts && ![c.contracts.day,c.contracts.week].every(p=>p && Array.isArray(p.claimed) &&
+      [p.key,p.kills,p.bosses,p.salvaged,p.rituals].every(n=>Number.isSafeInteger(n) && n>=0))) return null;
     c.equipment = Object.fromEntries(Object.entries(c.equipment).map(([k, v]) => [k, normalize(v)]));
   }
   parsed.sharedStash = parsed.sharedStash.map(normalize);

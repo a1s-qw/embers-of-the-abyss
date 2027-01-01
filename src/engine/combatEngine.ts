@@ -1,3 +1,5 @@
+import { adapt, basic, weapon, ranged, styles } from './weapons';
+import { rituals, seals, creditKill } from './contracts';
 import { Feedback, impactKind, drawMotes, drawEnemy } from './feedback';
 import { preferences } from './preferences';
 import { TownTraining } from './training';
@@ -86,6 +88,7 @@ export interface MonsterEntity {
 }
 
 export interface ProjectileEntity {
+  shape?: 'arrow' | 'orb' | 'blade';
   id: string;
   fromPlayer: boolean;
   x: number;
@@ -136,6 +139,8 @@ export interface SlashEffect {
   life: number;
   maxLife: number;
   fullCircle?: boolean;
+  halfArc?:number;
+  weapon?:import('../types/game').WeaponCategory;
 }
 
 export interface ChainBoltVisual {
@@ -606,10 +611,10 @@ export class DungeonCombatRuntime {
           // Floor Sub-boss Overlord
           bossTpl = pool[pool.length - 1];
         }
-
-        const hpMult = isActEnd || this.map.mapTier ? bossTpl.hpMult : Math.max(6.5, bossTpl.hpMult * 3.8);
-        const bossName =
-          isActEnd || this.map.mapTier ? bossTpl.name : `深渊层主 · 狂暴${bossTpl.name}`;
+        const ritual=this.map.ritual && rituals[this.map.ritual];
+        if(ritual) bossTpl={...ACT_BOSSES[ritual.act], name:ritual.name,hpMult:9,dmgMult:1.35,xpMult:5};
+        const hpMult = ritual ? bossTpl.hpMult : isActEnd || this.map.mapTier ? bossTpl.hpMult : Math.max(6.5,bossTpl.hpMult*3.8);
+        const bossName = ritual || isActEnd || this.map.mapTier ? bossTpl.name : '深渊层主 · 狂暴'+bossTpl.name;
         this.monsters.push({
           id: `mob_boss_${this.seq++}`,
           tpl: bossTpl,
@@ -620,9 +625,9 @@ export class DungeonCombatRuntime {
           vy: 0,
           hp: Math.round(baseHp * hpMult),
           maxHp: Math.round(baseHp * hpMult),
-          level: mLvl + 2,
+          level:ritual ? mLvl : mLvl+2,
           tier: 'boss',
-          affixes: rollAffixes(Math.min(4, 1 + extraAffixByDiff + (isActEnd ? 1 : 0))),
+          affixes:ritual?[ritual.affix]:rollAffixes(Math.min(4, 1 + extraAffixByDiff + (isActEnd ? 1 : 0))),
           facingLeft: false,
           animTime: 0,
           hitFlash: 0,
@@ -980,7 +985,9 @@ export class DungeonCombatRuntime {
 
   public castSkillSlot(slotIdx: number, char: CharacterSave, targetWorldX: number, targetWorldY: number, held = false) {
     const skillId = char.hotbar[slotIdx];
-    const skill = SKILL_MAP[skillId];
+    const hand=weapon(char);
+    const source=SKILL_MAP[skillId];
+    const skill=source && adapt(source,hand);
     if (!skill || char.dead || this.hp <= 0 || this.frozenFor > 0 ||
         !Number.isFinite(targetWorldX) || !Number.isFinite(targetWorldY)) return;
     const granted = skill.id === 'ar_blink' && this.stats.activeRunewordIds.has('rw_enigma');
@@ -1025,7 +1032,7 @@ export class DungeonCombatRuntime {
     }
 
     // Cooldown calculation
-    const speed = skill.classId === 'arcanist' ? this.stats.castSpeedMult :
+    const speed = (basic(skill) ? hand==='staff' : skill.classId==='arcanist') ? this.stats.castSpeedMult :
       this.stats.atkSpeedMult + (char.ascendancy === 'berserker' && this.hp < this.stats.maxHp / 2 ? 0.2 : 0);
     const speedFactor = 1 / (this.stats.attackRate * speed * (activeRune?.id === 'vg_cleave_r1' ? 1.2 : 1));
     const finalCd =
@@ -1099,17 +1106,28 @@ export class DungeonCombatRuntime {
     runeProjBonus: number,
     char: CharacterSave
   ) {
-    const color = ELEMENT_COLORS[element];
+    const hand=weapon(char),style=styles[hand];
+    const color=element==='physical' ? style.color : ELEMENT_COLORS[element];
     const ratio = skill.weaponRatio * dmgMult;
 
     switch (skill.behavior) {
       case 'melee_arc': {
-        soundEngine.playSlash();
-        const rad = (skill.aoeRadius ?? 78) * radiusMult;
-        this.slashes.push({ x: this.playerX, y: this.playerY, angle, radius: rad, color, life: 0.19, maxLife: 0.19 });
-        this.feedback.emit('slash', this.playerX, this.playerY+2, rad*1.85, 0.24, angle);
-        this.hitMonstersInCone(this.playerX, this.playerY, angle, rad, 1.35, element, ratio, true, char);
-        this.smashPropsNear(this.playerX + Math.cos(angle) * 36, this.playerY + Math.sin(angle) * 36, rad * 0.85, char);
+        if(hand==='axe') soundEngine.playHeavySlam(); else soundEngine.playSlash();
+        if(char.classId==='arcanist') soundEngine.playSpell(element);
+        const rad = style.reach*radiusMult;
+        const life = hand==='dagger'?0.13:hand==='scythe'?0.32:0.2;
+        this.slashes.push({x:this.playerX,y:this.playerY,angle,radius:rad,color,life,maxLife:life,weapon:hand,halfArc:style.half});
+        if(hand==='sword') this.feedback.emit('slash',this.playerX,this.playerY+2,rad*1.85,0.24,angle);
+        const hits=this.hitMonstersInCone(this.playerX,this.playerY,angle,rad,style.half,element,ratio,true,char);
+        if(hand==='axe' && hits){
+          this.feedback.emit('smash',this.playerX+Math.cos(angle)*52,this.playerY+Math.sin(angle)*52,105,.28);
+          this.hitstopTimer=Math.max(this.hitstopTimer,this.feedback.stop(.044));
+          this.shakeMag=Math.max(this.shakeMag,4);
+        }
+        if(runeProjBonus>0 && specialTag!=='sword_wave'){
+          this.spawnPlayerProjectiles(angle,runeProjBonus,420,6,element,ratio*.55,0,0,0,color);
+        }
+        this.smashPropsNear(this.playerX+Math.cos(angle)*32,this.playerY+Math.sin(angle)*32,rad*.68,char);
 
         if (specialTag === 'sword_wave') {
           this.spawnPlayerProjectiles(angle, 1, 440, 14, element, ratio * 0.75, 3, 0, 0, color);
@@ -1117,9 +1135,14 @@ export class DungeonCombatRuntime {
         break;
       }
       case 'spin_channel': {
-        soundEngine.playSlash();
-        const rad = (skill.aoeRadius ?? 88) * radiusMult;
-        this.slashes.push({
+        const rad=(ranged(hand)?88:style.reach+10)*radiusMult;
+        if(ranged(hand)){
+          if(hand==='bow') soundEngine.playBow(); else soundEngine.playSpell(element);
+          this.spawnPlayerProjectiles(angle,8+this.stats.projCountBonus,hand==='bow'?600:420,7,
+            hand==='staff'&&element==='physical'?'fire':element,ratio*.7,hand==='bow'?1:0,0,hand==='staff'?30:0,
+            color,true,this.playerX,this.playerY,hand==='bow'?'arrow':'orb');
+        }else soundEngine.playSlash();
+        if(!ranged(hand)) this.slashes.push({
           x: this.playerX,
           y: this.playerY,
           angle: this.totalTime * 14,
@@ -1159,13 +1182,24 @@ export class DungeonCombatRuntime {
         if (specialTag === 'spin_blades') {
           this.spawnPlayerProjectiles(this.totalTime * 9, 3, 380, 9, element, ratio * 0.55, 2, 0, 0, color, true);
         }
-        this.hitMonstersInRadius(this.playerX, this.playerY, rad, element, ratio, true, char);
-        this.smashPropsNear(this.playerX, this.playerY, rad, char);
+        if(!ranged(hand)){
+          this.hitMonstersInRadius(this.playerX,this.playerY,rad,element,ratio,true,char);
+          this.smashPropsNear(this.playerX,this.playerY,rad,char);
+        }
         break;
       }
       case 'slam_aoe': {
         soundEngine.playHeavySlam();
-        const isRangedSlam = skill.classId === 'arcanist';
+        const isRangedSlam=skill.classId==='arcanist'||ranged(hand);
+        if(isRangedSlam&&skill.id==='vg_hammer'){
+          const d=Math.min(440,Math.hypot(targetX-this.playerX,targetY-this.playerY));
+          targetX=this.playerX;targetY=this.playerY;
+          for(let i=1;i<=Math.ceil(d/6);i++){
+            const x=this.playerX+Math.cos(angle)*Math.min(d,i*6),y=this.playerY+Math.sin(angle)*Math.min(d,i*6);
+            if(!this.isWalkable(x,y,3))break;
+            targetX=x;targetY=y;
+          }
+        }
         const cx = isRangedSlam ? targetX : this.playerX + Math.cos(angle) * 52;
         const cy = isRangedSlam ? targetY : this.playerY + Math.sin(angle) * 52;
         const rad = (skill.aoeRadius ?? 96) * radiusMult;
@@ -1245,18 +1279,20 @@ export class DungeonCombatRuntime {
         break;
       }
       case 'projectile': {
-        if (skill.classId === 'ranger') soundEngine.playBow();
+        const arrow=basic(skill)?hand==='bow':skill.classId==='ranger'&&hand!=='staff';
+        if(arrow) soundEngine.playBow();
         else soundEngine.playSpell(element);
         const totalProj = Math.max(1, (skill.projCount ?? 1) + runeProjBonus + this.stats.projCountBonus);
         const pierce = (skill.pierce ?? 0) + (char.ascendancy === 'deadeye' ? 1 : 0) +
           (this.castRune === 'ar_fb_r3' || this.castRune === 'ar_ms_r2' ? 1 : 0);
-        const speed = char.ascendancy === 'deadeye' ? 630 : 450;
+        const speed=char.ascendancy==='deadeye'?680:arrow?600:450;
         const aoeHit = (skill.aoeRadius ?? (this.castRune === 'sr_ms_r2' ? 42 : 0)) * radiusMult;
         const imbued = skill.classId === 'ranger' && this.buffs.imbue > 0;
         const type = imbued ? this.imbuedElement : element;
         const chains = this.stats.chainCountBonus + (imbued ? this.imbueChains : 0);
         this.spawnPlayerProjectiles(angle, totalProj, speed, aoeHit > 0 ? 11 : 8, type, ratio, pierce,
-          chains, aoeHit, ELEMENT_COLORS[type], specialTag === 'ring_360');
+          chains,aoeHit,type==='physical'?color:ELEMENT_COLORS[type],specialTag==='ring_360',
+          this.playerX,this.playerY,arrow?'arrow':skill.classId==='vanguard'&&!basic(skill)?'blade':'orb');
         break;
       }
       case 'chain_arc': {
@@ -1458,7 +1494,8 @@ export class DungeonCombatRuntime {
     color: string,
     fullRing = false,
     originX = this.playerX,
-    originY = this.playerY
+    originY=this.playerY,
+    shape:ProjectileEntity['shape']='blade'
   ) {
     const spread = fullRing ? (Math.PI * 2 * (count - 1)) / Math.max(1, count) : Math.min(1.15, (count - 1) * 0.14);
     for (let i = 0; i < count; i++) {
@@ -1472,7 +1509,7 @@ export class DungeonCombatRuntime {
       this.projectiles.push({
         id: `prj_${this.seq++}`,
         fromPlayer: true,
-        x: originX, y: originY, rune: this.castRune,
+        x:originX,y:originY,rune:this.castRune,shape,
         vx: Math.cos(ang) * speed,
         vy: Math.sin(ang) * speed,
         radius,
@@ -1521,6 +1558,7 @@ export class DungeonCombatRuntime {
     isMelee: boolean,
     char: CharacterSave
   ) {
+    let hits=0;
     for (const m of this.monsters) {
       if (m.hp <= 0) continue;
       const dx = m.x - cx;
@@ -1532,9 +1570,11 @@ export class DungeonCombatRuntime {
       if (diff > Math.PI) diff = Math.PI * 2 - diff;
       if (diff <= halfArcRad || dist < 26) {
         const roll = this.rollPlayerDamage(element, ratio, true, isMelee, false);
+        hits++;
         this.applyDamageToMonster(m, roll.dmg, roll.isCrit, element, char);
       }
     }
+    return hits;
   }
 
   private smashPropsNear(cx: number, cy: number, radius: number, char: CharacterSave) {
@@ -1609,7 +1649,7 @@ export class DungeonCombatRuntime {
     if (!isProc) {
       const material = m.tier === 'dummy' ? 'wood' : element === 'cold' ? 'ice'
         : m.tpl.role === 'tank' || m.tier === 'boss' ? 'armor' : /skel|bone/.test(m.tpl.id) ? 'bone' : 'flesh';
-      const kind = impactKind(element, isCrit, char.classId === 'ranger');
+      const kind = impactKind(element,isCrit,weapon(char)==='bow');
       this.feedback.emit(kind, m.x, m.y+5, isCrit ? 104 : kind === 'hit' ? 54 : 78, isCrit ? 0.36 : 0.25);
       soundEngine.playHit(isCrit, material, m.x-this.playerX);
       if (isCrit) {
@@ -1937,7 +1977,11 @@ export class DungeonCombatRuntime {
       }
     }
 
-    // Persist XP, kills, pity counter & unlocks into AccountSaveState!
+    const ritual=this.map.ritual;
+    const seal=!ritual&&!this.map.isTown&&(boss||Math.random()<(m.tier==='normal'?.065:.28))
+      ?seals[Math.floor(Math.random()*seals.length)]:undefined;
+    if(seal)this.addFloatingText(m.x,m.y-32,rituals[seal].material+' +1',rituals[seal].color,1.5);
+    let prize='';
     this.onMutateAccount((prev) => {
       const chars = prev.characters.map((c) => {
         if (c.id !== prev.activeCharId) return c;
@@ -1975,8 +2019,11 @@ export class DungeonCombatRuntime {
               ? Math.max(c.highestAtlasTier, this.map.mapTier + 1)
               : c.highestAtlasTier;
 
+        const credited=this.map.isTown?c:creditKill(c,boss,ritual,seal);
+        if(boss&&ritual) prize=credited.inventory.length>c.inventory.length
+          ? '已锁定入包 · '+credited.inventory[credited.inventory.length-1].name : '背包已满，在任务面板 [J] 领取套装';
         return {
-          ...c,
+          ...credited,
           level,
           xp: level >= 100 ? 0 : xp,
           statPoints,
@@ -1991,6 +2038,7 @@ export class DungeonCombatRuntime {
       });
       return { ...prev, characters: chars };
     });
+    if(prize){ soundEngine.playLegendaryDrop(); this.showBanner('契印讨伐成功',prize,'#9affbc'); }
   }
 
   private dropPosition(x: number, y: number, dx: number, dy: number) {
@@ -3522,8 +3570,8 @@ export class DungeonCombatRuntime {
     }
 
     const action = this.swingAnim > 0 ? 1 - this.swingAnim/0.24 : 1;
-    const melee = char.classId === 'vanguard';
-    const reach = this.swingAnim > 0 ? Math.sin(action*Math.PI) * (melee ? 6 : -3) : 0;
+    const hand=weapon(char),melee=!ranged(hand);
+    const reach=this.swingAnim>0?Math.sin(action*Math.PI)*(hand==='dagger'?13:melee?6:hand==='bow'?-5:-2):0;
     ctx.save();
     ctx.translate(Math.cos(this.swingAngle)*reach, Math.sin(this.swingAngle)*reach);
     if (sheet) {
@@ -3541,12 +3589,25 @@ export class DungeonCombatRuntime {
     if (mainWeapon) {
       const wImg = assetCache.get(mainWeapon.icon);
       if (wImg) {
-        const swingOffset = melee && this.swingAnim > 0
+        const swingOffset=melee&&hand!=='dagger'&&this.swingAnim>0
           ? (action < 0.6 ? -1.1 + action*3.6 : 1.06*(1-action)/0.4) : 0;
         ctx.save();
         ctx.translate(this.playerX, this.playerY - 4);
         ctx.rotate((this.swingAnim > 0 ? this.swingAngle : this.aimAngle) + swingOffset - Math.PI * 0.25);
-        ctx.drawImage(wImg, 6, -22, 26 * ultScale, 26 * ultScale);
+        const size=(hand==='scythe'?41:hand==='axe'?32:hand==='dagger'?20:27)*ultScale;
+        ctx.drawImage(wImg,6,-size+4,size,size);
+        if(this.swingAnim>0 && (hand==='staff'||char.classId==='arcanist')){
+          ctx.strokeStyle=hand==='staff'?'#ae9aff':'#b4ecff';
+          ctx.globalAlpha=1-action;
+          ctx.lineWidth=2;
+          ctx.beginPath();ctx.arc(20,15,9+action*20,0,Math.PI*2);ctx.stroke();
+          ctx.rotate(this.totalTime*4);
+          ctx.strokeRect(-12,-12,24,24);
+        }
+        if(hand==='bow' && this.swingAnim>0){
+          ctx.rotate(Math.PI/4);ctx.strokeStyle='#fff5c1';
+          ctx.beginPath();ctx.moveTo(16,-15);ctx.lineTo(5+action*10,0);ctx.lineTo(16,15);ctx.stroke();
+        }
         ctx.restore();
       }
     }
@@ -3569,7 +3630,11 @@ export class DungeonCombatRuntime {
       const alpha = Math.max(0, s.life / s.maxLife);
       ctx.save();
       ctx.translate(s.x, s.y);
-      if (s.fullCircle) {
+      if(s.weapon==='dagger'){
+        ctx.rotate(s.angle);ctx.globalAlpha=alpha;ctx.fillStyle=s.color;
+        ctx.beginPath();ctx.moveTo(8,-5);ctx.lineTo(s.radius*(1.25-alpha*.38),0);ctx.lineTo(8,5);ctx.fill();
+        ctx.fillStyle='#fff';ctx.fillRect(12,-1,s.radius*.7,2);
+      }else if(s.fullCircle){
         ctx.strokeStyle = s.color;
         ctx.globalAlpha = alpha * 0.85;
         ctx.lineWidth = 8 * alpha;
@@ -3578,18 +3643,25 @@ export class DungeonCombatRuntime {
         ctx.stroke();
       } else {
         ctx.rotate(s.angle);
-        ctx.globalAlpha = alpha * 0.46;
-        ctx.strokeStyle = s.color;
-        ctx.lineWidth = 12 * alpha;
+        if(s.weapon==='scythe'){
+          ctx.globalAlpha=alpha;ctx.strokeStyle='#5effda';ctx.lineWidth=2;
+          ctx.beginPath();ctx.arc(0,0,s.radius*(1-alpha*.12),-2.5,2.5);ctx.stroke();
+          ctx.strokeStyle='#8571ff';ctx.lineWidth=5;
+          ctx.beginPath();ctx.arc(0,0,s.radius*.68,-2.1,2.1);ctx.stroke();
+        }
+        const sweep=s.halfArc??1.1;
+        ctx.globalAlpha=alpha*.46;
+        ctx.strokeStyle=s.color;
+        ctx.lineWidth=(s.weapon==='axe'?21:12)*alpha;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(0, 0, s.radius * 0.88, -1.1, 1.1);
+        ctx.arc(0,0,s.radius*.88,-sweep,sweep);
         ctx.stroke();
 
         ctx.strokeStyle = '#fff5d6';
         ctx.lineWidth = 4 * alpha;
         ctx.beginPath();
-        ctx.arc(0, 0, s.radius * 0.88, -0.85, 0.85);
+        ctx.arc(0,0,s.radius*.88,-sweep*.85,sweep*.85);
         ctx.stroke();
       }
       ctx.restore();
@@ -3630,6 +3702,19 @@ export class DungeonCombatRuntime {
           ctx.fillRect(-j*p.radius*1.05, -1.5, 5, 3);
         }
         ctx.globalAlpha = 1;
+      }
+      if(p.shape==='arrow'){
+        ctx.fillStyle=p.color;ctx.fillRect(-20,-1.5,24,3);
+        ctx.beginPath();ctx.moveTo(-13,0);ctx.lineTo(-22,-5);ctx.lineTo(-20,0);ctx.lineTo(-22,5);ctx.fill();
+        ctx.fillStyle='#fff5d3';ctx.beginPath();ctx.moveTo(11,0);ctx.lineTo(0,-5);ctx.lineTo(2,0);ctx.lineTo(0,5);ctx.fill();
+        ctx.restore();continue;
+      }
+      if(p.shape==='orb'){
+        ctx.fillStyle=p.color;ctx.globalAlpha=.28;ctx.beginPath();ctx.arc(0,0,p.radius*1.7,0,Math.PI*2);ctx.fill();
+        ctx.globalAlpha=1;ctx.strokeStyle=p.color;ctx.lineWidth=2;ctx.rotate(this.totalTime*8);
+        ctx.strokeRect(-p.radius,-p.radius,2*p.radius,2*p.radius);
+        ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(0,0,p.radius*.58,0,Math.PI*2);ctx.fill();
+        ctx.restore();continue;
       }
       ctx.fillStyle = p.color;
       ctx.beginPath();

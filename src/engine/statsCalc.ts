@@ -1,3 +1,4 @@
+import { weapon, adapt, ranged } from './weapons';
 import { ASCENDANCIES, CLASS_META, PASSIVE_MAP, SKILL_MAP } from '../data/skillsData';
 import { evaluateRuneword, ITEM_SETS } from '../data/affixesAndLoot';
 import { getDifficultyPenalty } from '../data/monstersAndProgression';
@@ -236,10 +237,11 @@ export function computeCharacterStats(
   const chaosRes = Math.min(maxResCap, raw.chaosRes + Math.floor(raw.allRes * 0.5) + diffPen);
 
   // A comparable single-hit baseline, using the class starter and no temporary target modifiers.
-  const melee = char.classId === 'vanguard';
-  const caster = char.classId === 'arcanist';
-  const starter = SKILL_MAP[meta.defaultHotbar[0]];
-  const base = scaledHit(raw, (weaponMin + weaponMax) / 2, starter.element, melee, melee, !melee);
+  const style = weapon(char,equip.mainHand);
+  const melee = !ranged(style);
+  const caster = style==='staff';
+  const starter = adapt(SKILL_MAP[meta.defaultHotbar[0]],style);
+  const base = scaledHit(raw, (weaponMin + weaponMax) / 2, starter.element, melee || style==='staff', melee, !melee);
   const attrBucket = 1 + Math.max(str, dex, int) * 0.0045;
   const critBucket = 1 + critChance * (critMult - 1);
   const dblBucket = 1 + Math.min(85, raw.doubleDmgChance) / 100;

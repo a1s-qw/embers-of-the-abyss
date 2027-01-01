@@ -54,6 +54,7 @@ export interface RoomRect {
 }
 
 export interface DungeonMap {
+  ritual?: import('../types/game').Sigil;
   isTown: boolean;
   biome: BiomeId;
   title: string;

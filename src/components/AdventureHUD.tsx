@@ -52,7 +52,7 @@ export function Settings({rt, close}: PanelProps) {
   return <div className="modal-backdrop" onClick={close}>
     <section role="dialog" aria-label="游戏设置" className="journal options-panel" onClick={e=>e.stopPropagation()}>
       <header><h2>游戏设置</h2><button className="menu-btn" onClick={close}>关闭 [Esc]</button></header>
-      <p>深渊余烬　/　3.1.2　 ·　↑ ↓ ← → 移动，方向键 + 空格闪避</p>
+      <p>深渊余烬　/　3.2　 ·　↑ ↓ ← → 移动，方向键 + 空格闪避</p>
       {levels.map(([key, label])=><label className="range-row" key={key}>{label}
         <input aria-label={label} type="range" min="0" max="100" value={opts[key]}
           onChange={e=>change({[key]:Number(e.target.value)})} />
