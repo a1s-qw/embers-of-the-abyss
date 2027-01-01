@@ -1,0 +1,31 @@
+name: Verify 4.2
+on:
+  push:
+    branches: [codex/embers-perf-42]
+permissions:
+  contents: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - run: node --check server.js
+      - run: npm run build
+      - run: node --expose-gc --test tests/runtime.test.cjs
+        env:
+          EMBERS_SOAK: 1
+        id: tests
+      - name: Browser controls and guild journey
+        if: success() || steps.tests.outcome == 'failure'
+        run: |
+          npm install --no-save --no-audit --no-fund playwright-core@1.55.0
+          node server.js &
+          node tests/keyboard.mjs
+          node tests/guild.mjs
+          node tests/expedition.mjs
+          node tests/performance.mjs
