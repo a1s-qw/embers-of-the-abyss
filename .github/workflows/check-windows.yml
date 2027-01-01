@@ -1,0 +1,35 @@
+name: Desktop verification
+on:
+  push:
+    branches: [codex/embers-42-build]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: windows-embers-42-${{ github.run_id }}
+          restore-keys: windows-embers-42-
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - run: cargo build --release --manifest-path src-tauri/Cargo.toml
+      - run: cargo test --release --manifest-path src-tauri/Cargo.toml
+      - name: Record dependency lock
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f src-tauri/Cargo.lock
+          git commit -m "Record native build dependencies"
+          git push origin HEAD:refs/heads/codex/embers-42-build
