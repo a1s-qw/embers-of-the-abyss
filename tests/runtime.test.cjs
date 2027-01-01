@@ -903,3 +903,78 @@ test('dense impact particles stay bounded and expire in both detail modes',()=>{
     }
   }finally{preferences.detail=old}
 });
+
+
+const {GameClock,Governor,frameStats,STEP}=mod('engine/performance');
+const {Grid}=mod('engine/spatial');
+test('Fixed simulation is independent of the presentation cap and ignores background gaps',()=>{
+  for(const limit of [30,60,90,120,144]){
+    const clock=new GameClock();
+    let steps=0,frames=0;
+    for(let i=0;i<=1440;i++){
+      const frame=clock.advance(i*1000/144,limit);
+      if(frame){steps+=frame.steps;frames++}
+    }
+    assert.ok(Math.abs(steps-1200)<=1,limit+' fps: '+steps);
+    assert.ok(Math.abs(frames-1-10*limit)<=1);
+    assert.equal(clock.advance(15000,limit).steps,12);
+    clock.reset();
+    assert.equal(clock.advance(60000,limit).steps,0);
+  }
+});
+test('Slow frames trigger bounded quality changes, recovery waits for headroom',()=>{
+  const g=new Governor();
+  g.level=2;
+  assert.equal(g.sample(25,30,60,2),2);
+  assert.equal(g.sample(25,30,60,2),1);
+  for(let i=0;i<7;i++)assert.equal(g.sample(60,3,60,2),1);
+  assert.equal(g.sample(60,3,60,2),2);
+  for(let i=0;i<10;i++)assert.equal(g.sample(60,3,144,2),2);
+  assert.equal(g.sample(60,3,60,0),0);
+  assert.equal(frameStats([100,...Array(99).fill(10)]).low,10);
+});
+test('Spatial lookup retains spawn order across cell boundaries and knockback',()=>{
+  const grid=new Grid(), items=[{x:99,y:2},{x:-2,y:4},{x:20,y:0},{x:500,y:40}];
+  grid.build(items,()=>20);
+  assert.deepEqual(grid.query(54,0,40,[]),items.slice(0,3));
+  items[1].x=480;
+  grid.moved(items[1],-2,4);
+  assert.deepEqual(grid.query(484,12,1,[]),[items[1],items[3]]);
+  grid.build([],()=>1);
+  assert.deepEqual(grid.query(484,12,1,[]),[]);
+});
+test('Dense volleys keep all damaging shots and do not reuse hit state',()=>{
+  const {rt,c,target}=setup();
+  rt.monsters.push(...Array.from({length:20},(_,i)=>({...target,id:'far'+i,x:target.x+800})));
+  rt.spawnPlayerProjectiles(0,700,100,6,'fire',1,2,0,0,'#ffdc30',true);
+  assert.equal(rt.projectiles.length,700);
+  for(const p of rt.projectiles){p.hitIds.add(target.id);p.life=0;p.travelled=100;p.source=target}
+  rt.updateProjectiles(STEP,c);
+  assert.equal(rt.spent.length,640);
+  rt.spawnPlayerProjectiles(0,1,540,6,'physical',1,2,0,0,'#ffdc30');
+  const p=rt.projectiles[0];
+  assert.equal(p.hitIds.size,0);
+  assert.equal(p.source,undefined);
+  assert.equal(p.travelled,0);
+  rt.updateProjectiles(.05,c);
+  assert.ok(p.hitIds.has(target.id));
+});
+test('Two simulated hours of updates, projectile and particle recycling',{skip:!process.env.EMBERS_SOAK},()=>{
+  const {rt,c}=setup();
+  rt.monsters.length=0;
+  const mb=[];
+  for(let sec=1;sec<=7200;sec++){
+    rt.spawnPlayerProjectiles(0,8,250,5,'fire',1,0,0,0,'#ffdd77',true);
+    rt.spawnParticles(rt.playerX,rt.playerY,'#ffdd77',12,100);
+    for(let i=0;i<120;i++)rt.update(STEP,c,1280,720);
+    if([300,1800,3600,5400,7200].includes(sec)){
+      if(global.gc)global.gc();
+      mb.push(+(process.memoryUsage().heapUsed/1048576).toFixed(1));
+      assert.ok(rt.projectiles.length<100 && rt.spent.length<=640 && rt.sparks.length<=320);
+      assert.equal(rt.particles.length,0);
+    }
+  }
+  console.log('SOAK simulated seconds',rt.totalTime,'heap MB at 5/30/60/90/120 min',mb);
+  assert.ok(Math.abs(rt.totalTime-7200)<.01);
+  if(global.gc)assert.ok(mb.at(-1)-mb[0]<16);
+});

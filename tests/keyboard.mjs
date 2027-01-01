@@ -90,6 +90,25 @@ try {
   }
   await page.keyboard.press('Escape');
   await frames(3);
+  await page.keyboard.press('F3');
+  await page.locator('.perf-readout').waitFor();
+  await page.keyboard.press('o');
+  await page.getByLabel('帧率上限').selectOption('30');
+  await page.getByLabel('画质上限').selectOption('1');
+  await page.getByLabel('渲染分辨率').selectOption('960');
+  await page.keyboard.press('Escape');
+  await frames(3);
+  await page.reload();
+  const dl=page.waitForEvent('download');
+  await page.getByText('导出文件',{exact:true}).click();
+  const file=await dl;
+  assert.match(file.suggestedFilename(),/\.abyss$/);
+  await page.click('#btn-enter-abyss');
+  await page.locator('.perf-readout').waitFor();
+  await page.keyboard.press('o');
+  assert.equal(await page.getByLabel('帧率上限').inputValue(),'30');
+  assert.equal(await page.getByLabel('画质上限').inputValue(),'1');
+  assert.equal(await page.getByLabel('渲染分辨率').inputValue(),'960');
   assert.deepEqual(errors,[]);
   console.log('Movement checks passed');
 } finally { await browser.close(); }
