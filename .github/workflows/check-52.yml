@@ -1,0 +1,21 @@
+name: Bell checks
+on:
+  push:
+    branches: [codex/bell-alpha]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - run: node --check server.js
+      - run: npm run build
+      - run: node --expose-gc --test tests/runtime.test.cjs
+        env:
+          EMBERS_SOAK: 1
