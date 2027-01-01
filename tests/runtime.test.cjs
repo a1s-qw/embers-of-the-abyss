@@ -695,3 +695,126 @@ test('legacy scythes reach side targets, ranged whirlwind uses missiles, and out
   wild.handleMonsterDeath(wild.monsters.find(m=>m.tier==='boss'),c);
   assert.equal(Object.values(current().sigils).reduce((a,b)=>a+b),1);
 });
+
+const runs=mod('engine/expedition'), bounties=mod('engine/bounties');
+function enter(mode){
+  const state=setup(),rt=new DungeonCombatRuntime(runs.expeditionMap(mode,state.c,'normal'),state.c,state.callbacks);
+  const use=p=>{rt.playerX=p.x;rt.playerY=p.y;assert.ok(rt.interactNearestProp(state.current(),p.id),p.label)};
+  const kill=()=>rt.monsters.slice().filter(m=>m.hp>0).forEach(m=>rt.handleMonsterDeath(m,state.current()));
+  return {...state,rt,e:rt.expedition,use,kill};
+}
+test('72 daily targets, six distinct offers, swap caps, per-day unique rewards and weekly choice',()=>{
+  const now=Date.parse('2027-01-03T15:59:59Z');
+  let a=createDefaultAccountState();
+  const hero=()=>a.characters[0];
+  assert.equal(bounties.catalog.length,72);
+  assert.equal(new Set(bounties.catalog.map(j=>j.id)).size,72);
+  a.characters[0]=bounties.pin(hero(),now);
+  const offers=()=>bounties.offers(hero(),guild.periods(hero(),now).day);
+  assert.equal(new Set(offers().map(j=>j.goal)).size,6);
+  for(let i=0;i<2;i++){
+    const old=offers()[i].id;
+    a=bounties.take(a,old,true,now);
+    assert.notEqual(offers()[i].id,old);
+  }
+  assert.equal(a,bounties.take(a,offers()[2].id,true,now));
+  for(const j of offers().slice(0,4)){
+    const c=bounties.track(hero(),{[j.goal]:j.target},now);
+    if(['kills','bosses','salvaged'].includes(j.goal))c.contracts.day[j.goal]=j.target;
+    a.characters[0]=c;
+    const old=a;
+    a=bounties.take(a,j.id,false,now);
+    assert.notEqual(a,old);
+    assert.equal(bounties.take(a,j.id,false,now),a);
+  }
+  assert.equal(bounties.activity(hero().contracts.day),100);
+  for(const n of [25,50,75,100]){
+    const old=a;
+    a=bounties.milestone(a,n,'thorn',now);
+    assert.notEqual(a,old);
+    assert.equal(bounties.milestone(a,n,'thorn',now),a);
+  }
+  a.characters[0]=bounties.track(hero(),{win:8},now);
+  a=bounties.weekly(a,'frost','amulet',now);
+  assert.equal(hero().inventory.at(-1).setId,'winter_star');
+  assert.equal(hero().inventory.at(-1).slot,'amulet');
+  assert.equal(a,bounties.weekly(a,'ember','helm',now));
+  a=importSaveCode(exportSaveCode(a));
+  assert.equal(hero().contracts.day.swaps,2);
+  assert.equal(bounties.activity(guild.periods(hero(),now+2000).day),0);
+});
+test('tower rewards once per floor and offers exactly three boons; no repeated stat farming',()=>{
+  const {rt,e,kill,current,c}=enter('tower');
+  for(let i=1;i<=5;i++){
+    if(i===5)assert.equal(rt.monsters[0].tier,'boss');
+    kill();kill();
+    assert.equal(current().towerBest,i);
+    assert.equal(e.choices.length,3);
+    const choice=e.choices[0];e.pick(choice,current());e.pick(choice,current());
+    assert.equal(e.stage,i+1);
+  }
+  assert.equal(current().statPoints,c.statPoints+1);
+  assert.equal(current().contracts.week.counters.win,5);
+});
+test('extraction vault stays outside the save until exit; death discards only temporary loot',()=>{
+  for(const fail of [true,false]){
+    const {rt,e,current,c,use}=enter('escape');
+    const exit=rt.map.props.find(p=>p.kind==='portal_town');
+    use(exit);assert.equal(e.paused,false);
+    use(rt.map.props.find(p=>p.id==='cargo0'));
+    assert.equal(e.cargo.length,1);
+    assert.equal(current().inventory.length,c.inventory.length);
+    if(fail)rt.handlePlayerDeath(c);else use(exit);
+    assert.equal(e.won,!fail);
+    assert.equal(e.cargo.length,0);
+    assert.equal(current().inventory.length,c.inventory.length+Number(!fail));
+    if(fail)assert.equal(current().gold,c.gold);
+  }
+});
+test('defense and gauntlet require all three rounds, timeout and broken crystal end runs',()=>{
+  for(const mode of ['guard','duel']){
+    const {rt,e,kill,current}=enter(mode);
+    for(let n=1;n<=3;n++){
+      assert.equal(e.stage,n);kill();
+      assert.equal(e.won,n===3);
+      e.tick(3.1,current());
+    }
+    assert.ok(current().inventory.at(-1).locked);
+  }
+  const {rt,e}=enter('guard');
+  Object.assign(rt.monsters[0],e.point);
+  e.guard(rt.monsters[0],30);
+  assert.ok(e.paused&&!e.won);
+  const timed=enter('rift');timed.e.tick(151,timed.c);timed.kill();
+  assert.ok(timed.e.paused&&!timed.e.won);
+});
+test('ruins require ordered seals, hunt needs three clues, raid phases spawn hazards',()=>{
+  for(const mode of ['ruin','hunt','world','rift']){
+    const {rt,e,kill,use,c}=enter(mode);
+    if(mode==='ruin'||mode==='hunt'){
+      for(let n=0;n<3;n++)use(rt.map.props.find(p=>!p.opened&&p.label===rt.destination.label));
+      assert.equal(e.steps,3);
+    }
+    if(mode==='world'){
+      rt.monsters[0].hp*=.1;
+      e.tick(.1,c);e.tick(1,c);
+      assert.equal(e.phase,3);
+      assert.ok(rt.zones.length>=4);
+    }
+    kill();
+    if(mode==='ruin')use(rt.map.props.find(p=>p.id==='vault'));
+    assert.ok(e.won,mode);
+  }
+});
+test('all relics forge with the indicated base, respect price and survive save reload',()=>{
+  for(let i=0;i<6;i++){
+    let a=createDefaultAccountState();
+    assert.equal(bounties.forge(a,i),a);
+    a.characters[0].badges=8;
+    a=importSaveCode(exportSaveCode(bounties.forge(a,i)));
+    const hero=a.characters[0],item=hero.inventory.at(-1);
+    assert.equal(hero.badges,0);
+    assert.equal(item.baseId,bounties.relics[i][0]);
+    assert.ok(item.locked&&item.uniquePowerText);
+  }
+});
