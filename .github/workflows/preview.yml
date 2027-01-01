@@ -15,7 +15,7 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           run-id: 53013314169
-          name: v31-dist
+          name: embers-3.1-web
           github-token: ${{ github.token }}
           path: dist
       - name: Package local preview
