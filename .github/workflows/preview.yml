@@ -1,0 +1,58 @@
+name: V3.1 browser preview
+on:
+  push:
+    branches: [codex/v31-preview]
+permissions:
+  contents: write
+  actions: read
+  pages: write
+  id-token: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v5
+        with:
+          run-id: 53013314169
+          name: v31-dist
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Package local preview
+        run: |
+          test -f dist/index.html
+          mkdir -p /tmp/packed
+          (cd dist && zip -q -r /tmp/v31.zip .)
+          split -b 180k -d -a 3 /tmp/v31.zip /tmp/packed/preview-
+          cd /tmp/packed
+          sha256sum /tmp/v31.zip > sha256.txt
+          git init -b codex/v31-preview-build
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "Verified V3.1 static build for browser preview"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push "https://github.com/${{ github.repository }}.git" HEAD:codex/v31-preview-build
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Configure Pages
+        id: pages
+        continue-on-error: true
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - name: Prepare project path
+        if: steps.pages.outcome == 'success'
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          for f in Path('dist').rglob('*'):
+              if f.suffix in ('.html','.js','.css'):
+                  text = f.read_text(encoding='utf8')
+                  f.write_text(text.replace('/assets/', '/embers-of-the-abyss/assets/'), encoding='utf8')
+          PY
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.pages.outcome == 'success'
+        with:
+          path: dist
+      - uses: actions/deploy-pages@v4
+        if: steps.pages.outcome == 'success'
