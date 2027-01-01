@@ -273,23 +273,18 @@ export const App: React.FC = () => {
       }
       if (isEditableTarget(e.target)) return;
 
-      // 1. Movement keys (WASD primary + Arrow keys) MUST register even on key-repeat and suppress browser quick-find
+      // 1. Capture arrows while playing so the page does not scroll.
       if (!modalRef.current && runtimeRef.current) {
         const moveKey = runtimeRef.current.pressKeyEvent(e);
         if (moveKey) {
-          lastMove.current = moveKey.replace('Key', '') + (isImeKeyEvent(e) ? ' · 输入法' : '');
+          lastMove.current = ({ ArrowUp:'↑', ArrowDown:'↓', ArrowLeft:'←', ArrowRight:'→' })[moveKey];
           e.preventDefault();
           e.stopImmediatePropagation();
-          if (isImeKeyEvent(e)) {
-            flagImeInterference();
-            focusGameCanvas();
-          }
           return;
         }
       }
 
       if (isImeKeyEvent(e) && !modalRef.current) {
-        lastMove.current = '输入法未提供方向 · 请切换英文';
         flagImeInterference();
         focusGameCanvas();
       }
@@ -775,7 +770,7 @@ export const App: React.FC = () => {
               </button>
 
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.55, marginTop: 'auto' }}>
-                操作指南：<code>Tab</code> 地图导航 ｜ <code>O</code> 设置 ｜ <code>WASD</code> 走位 ｜ <code>左键</code>、<code>右键 / X</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
+                操作指南：<code>Tab</code> 地图导航 ｜ <code>O</code> 设置 ｜ <code>↑ ↓ ← →</code> 移动 ｜ <code>左键</code>、<code>右键 / X</code> 与 <code>1~4</code> 释放 6 槽主动技能 ｜ <code>Space</code> 无敌闪避 ｜ <code>Q / R</code> 生命与能量药剂 ｜ <code>E</code> 交互拾取 ｜ Shift + 左键 强制攻击 ｜ <code>I</code> 背包 ｜ <code>K</code> 技能符文 ｜ <code>T</code> 星盘天赋
               </div>
             </section>
           </div>
@@ -864,7 +859,7 @@ export const App: React.FC = () => {
         {saveFailed && <div role="alert">本地存档写入失败，请导出备份</div>}
         {imeWarning && (
           <div className="ime-tip-badge" role="status">
-            ⌨️ 检测到中文输入法拦截字母键：请按 <strong>Shift</strong> 切换英文，WASD 移动更流畅
+            字母快捷键无响应时，按 <strong>Shift</strong> 切换英文。移动请用 ↑ ↓ ← →。
           </div>
         )}
         {navGuardWarning && (

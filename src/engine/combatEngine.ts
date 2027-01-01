@@ -214,7 +214,7 @@ export interface HudSnapshot {
 
 export type NpcPanelKind = 'blacksmith' | 'runemaster' | 'gambler' | 'stash' | 'waypoint';
 
-export type MoveKeyCode = 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
+export type MoveKeyCode = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
 
 export interface KeyLikeEvent {
   code?: string;
@@ -224,90 +224,29 @@ export interface KeyLikeEvent {
   isComposing?: boolean;
 }
 
-const FULLWIDTH_MOVE_MAP: Record<string, MoveKeyCode> = {
-  'ｗ': 'KeyW', 'Ｗ': 'KeyW',
-  'ａ': 'KeyA', 'Ａ': 'KeyA',
-  'ｓ': 'KeyS', 'Ｓ': 'KeyS',
-  'ｄ': 'KeyD', 'Ｄ': 'KeyD'
-};
-
-const MOVE_CODE_SET = new Set<string>([
-  'KeyW', 'KeyA', 'KeyS', 'KeyD',
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'
-]);
-
 export function isImeKeyEvent(e: KeyLikeEvent): boolean {
   const kc = e.keyCode ?? e.which ?? 0;
   return Boolean(e.isComposing || kc === 229 || e.key === 'Process');
 }
 
 export function resolveMoveKey(e: KeyLikeEvent): MoveKeyCode | null {
-  // Match the physical cluster before translated letters. Layout mode retains
-  // the original character bindings for keyboards such as Dvorak.
-  if ((preferences.physicalWASD || isImeKeyEvent(e)) && e.code && MOVE_CODE_SET.has(e.code)) {
-    return e.code as MoveKeyCode;
+  // Prefer the physical arrow, including IME events reported as "Process".
+  switch (e.code) {
+    case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight': return e.code;
   }
-  const rawKey = e.key ?? '';
-  if (rawKey === 'ArrowUp' || rawKey === 'Up') return 'ArrowUp';
-  if (rawKey === 'ArrowDown' || rawKey === 'Down') return 'ArrowDown';
-  if (rawKey === 'ArrowLeft' || rawKey === 'Left') return 'ArrowLeft';
-  if (rawKey === 'ArrowRight' || rawKey === 'Right') return 'ArrowRight';
-
-  if (FULLWIDTH_MOVE_MAP[rawKey]) return FULLWIDTH_MOVE_MAP[rawKey];
-
-  if (rawKey.length === 1 && ((rawKey >= 'a' && rawKey <= 'z') || (rawKey >= 'A' && rawKey <= 'Z'))) {
-    const lower = rawKey.toLowerCase();
-    if (lower === 'w') return 'KeyW';
-    if (lower === 'a') return 'KeyA';
-    if (lower === 's') return 'KeyS';
-    if (lower === 'd') return 'KeyD';
-    return null;
+  switch (e.key) {
+    case 'ArrowUp': case 'Up': return 'ArrowUp';
+    case 'ArrowDown': case 'Down': return 'ArrowDown';
+    case 'ArrowLeft': case 'Left': return 'ArrowLeft';
+    case 'ArrowRight': case 'Right': return 'ArrowRight';
   }
-
-  if (e.code && MOVE_CODE_SET.has(e.code)) {
-    return e.code as MoveKeyCode;
+  switch (e.keyCode || e.which) {
+    case 37: return 'ArrowLeft';
+    case 38: return 'ArrowUp';
+    case 39: return 'ArrowRight';
+    case 40: return 'ArrowDown';
+    default: return null;
   }
-
-  const kc = e.keyCode ?? e.which ?? 0;
-  if (kc === 87) return 'KeyW';
-  if (kc === 65) return 'KeyA';
-  if (kc === 83) return 'KeyS';
-  if (kc === 68) return 'KeyD';
-  if (kc === 38) return 'ArrowUp';
-  if (kc === 40) return 'ArrowDown';
-  if (kc === 37) return 'ArrowLeft';
-  if (kc === 39) return 'ArrowRight';
-
-  return null;
-}
-
-export function collectMoveKeysForRelease(e: KeyLikeEvent): string[] {
-  // A translated KeyD can report "a". Releasing it must not drop a held KeyA.
-  if (preferences.physicalWASD && e.code && MOVE_CODE_SET.has(e.code)) return [e.code];
-  const out = new Set<string>();
-  const resolved = resolveMoveKey(e);
-  if (resolved) out.add(resolved);
-  if (e.code) out.add(e.code);
-  const rawKey = e.key ?? '';
-  if (rawKey) {
-    out.add(rawKey);
-    const lower = rawKey.toLowerCase();
-    out.add(lower);
-    if (lower === 'w' || FULLWIDTH_MOVE_MAP[rawKey] === 'KeyW') out.add('KeyW');
-    if (lower === 'a' || FULLWIDTH_MOVE_MAP[rawKey] === 'KeyA') out.add('KeyA');
-    if (lower === 's' || FULLWIDTH_MOVE_MAP[rawKey] === 'KeyS') out.add('KeyS');
-    if (lower === 'd' || FULLWIDTH_MOVE_MAP[rawKey] === 'KeyD') out.add('KeyD');
-  }
-  const kc = e.keyCode ?? e.which ?? 0;
-  if (kc === 87) out.add('KeyW');
-  if (kc === 65) out.add('KeyA');
-  if (kc === 83) out.add('KeyS');
-  if (kc === 68) out.add('KeyD');
-  if (kc === 38) out.add('ArrowUp');
-  if (kc === 40) out.add('ArrowDown');
-  if (kc === 37) out.add('ArrowLeft');
-  if (kc === 39) out.add('ArrowRight');
-  return Array.from(out);
 }
 
 export function resolveActionCode(e: KeyLikeEvent): string {
@@ -858,10 +797,10 @@ export class DungeonCombatRuntime {
   }
 
   public releaseKeyEvent(e: KeyLikeEvent): void {
-    for (const k of collectMoveKeysForRelease(e)) {
-      this.keysDown.delete(k);
-      this.imeKeyTimers.delete(k);
-    }
+    const key = resolveMoveKey(e);
+    if (!key) return;
+    this.keysDown.delete(key);
+    this.imeKeyTimers.delete(key);
   }
 
   public resetInput() {
@@ -875,10 +814,10 @@ export class DungeonCombatRuntime {
   public getMoveVector(keys: ReadonlySet<string> = this.keysDown): { mx: number; my: number } {
     let mx = 0;
     let my = 0;
-    if (keys.has('KeyW') || keys.has('w') || keys.has('W') || keys.has('ArrowUp')) my -= 1;
-    if (keys.has('KeyS') || keys.has('s') || keys.has('S') || keys.has('ArrowDown')) my += 1;
-    if (keys.has('KeyA') || keys.has('a') || keys.has('A') || keys.has('ArrowLeft')) mx -= 1;
-    if (keys.has('KeyD') || keys.has('d') || keys.has('D') || keys.has('ArrowRight')) mx += 1;
+    if (keys.has('ArrowUp')) my -= 1;
+    if (keys.has('ArrowDown')) my += 1;
+    if (keys.has('ArrowLeft')) mx -= 1;
+    if (keys.has('ArrowRight')) mx += 1;
     return { mx, my };
   }
 
@@ -2435,7 +2374,7 @@ export class DungeonCombatRuntime {
       }
     }
 
-    // Player Movement (WASD primary + Arrow keys fallback + Dash burst)
+    // Player Movement (Arrow keys + Dash burst)
     const { x: worldMouseX, y: worldMouseY } = this.screenToWorld(canvasW, canvasH);
     this.aimAngle = Math.atan2(worldMouseY - this.playerY, worldMouseX - this.playerX);
     this.updateFacingFromAngle(this.aimAngle);

@@ -23,7 +23,7 @@ node --check server.js
 | `src/data/affixesAndLoot.ts` | ~1,390 | 38 种装备底材、124 种前缀/后缀词缀（`T7`~`T0`）、24 号符文、30 组符文之语配方、12 套职业套装、60 件传奇暗金、7 种通货打造函数（`applyCurrencyCraft`）及战利品生成函数（`generateLootItem`）。 |
 | `src/data/skillsData.ts` | ~1,347 | 3 大职业初始属性、6 大升华专精、36 个主动技能（含倍率、冷却、消耗、3 档解锁改造符文）及 91 节点星盘被动树拓扑结构。 |
 | `src/data/assetManifest.ts` | ~1,230 | 指向 `public/assets/` 下 469 张 PNG 贴图的静态映射表与精灵动画帧裁剪配置。一般无需大改，只需核查是否有断链路径。 |
-| `src/App.tsx` | ~952 | React 顶层容器：管理标题建号页、游戏主画布挂载、`CombatEngine` 与 React UI 的高频/低频状态同步、键盘快捷键（`WASD`、`1-4`、`Q/R`、`Space`、`E`、`I/K/P/C`、`Esc`）、底部暗黑双液球技能栏 HUD 与右上角小地图。 |
+| `src/App.tsx` | ~952 | React 顶层容器：管理标题建号页、游戏主画布挂载、`CombatEngine` 与 React UI 的高频/低频状态同步、键盘快捷键（`↑ ↓ ← →`、`1-4`、`Q/R`、`Space`、`E`、`I/K/P/C`、`Esc`）、底部暗黑双液球技能栏 HUD 与右上角小地图。 |
 | `src/styles/index.css` | ~746 | 全局哥特暗黑像素风 CSS 变量、双血蓝液球动画、悬浮框与四大全屏/半屏弹窗布局。 |
 | `src/components/CraftingAndTownModal.tsx` | ~690 | 主城交互弹窗：铁匠 7 通货做装台、符文/宝石镶嵌与符文之语图鉴预览、章节/难度传送阵、异界 `T1~T16` 舆图开启器、赌博商人。 |
 | `src/engine/dungeonGen.ts` | ~688 | 主城安全区（NPC 坐标、传送阵、储物箱、木桩）生成，以及五大章节生态随机房间+走廊迷宫生成、递归阴影投射视野（FOV）计算。 |

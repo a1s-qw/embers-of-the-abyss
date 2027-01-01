@@ -23,11 +23,18 @@ try {
   const synthetic = (type, init)=>page.evaluate(([type,init])=>{
     document.activeElement.dispatchEvent(new KeyboardEvent(type,{...init,bubbles:true,cancelable:true}));
   },[type,init]);
+  for (const letter of 'wasd') {
+    const start = await hero();
+    await page.keyboard.down(letter);
+    await frames(4);
+    await page.keyboard.up(letter);
+    await frames(2);
+    const end = await hero();
+    assert.deepEqual([end.x,end.y],[start.x,start.y],letter+' should not move');
+  }
   for (const [key,axis,sign] of [
-    ['w','y',-1],['s','y',1],['a','x',-1],['d','x',1],
     ['ArrowUp','y',-1],['ArrowDown','y',1],['ArrowLeft','x',-1],['ArrowRight','x',1],
-    [{key:'z',code:'KeyW'},'y',-1],[{key:'Process',isComposing:true,code:'KeyS'},'y',1],
-    [{key:'q',code:'KeyA'},'x',-1],[{key:'e',code:'KeyD'},'x',1]
+    [{key:'Process',isComposing:true,code:'ArrowDown'},'y',1]
   ]) {
     const before = await hero();
     if (typeof key==='string') await page.keyboard.down(key);
@@ -43,8 +50,8 @@ try {
     await frames(3);
     assert.equal((await hero())[axis],released[axis]);
   }
-  await page.keyboard.down('w');
-  await page.keyboard.down('d');
+  await page.keyboard.down('ArrowUp');
+  await page.keyboard.down('ArrowRight');
   const start = await hero();
   await frames(3);
   const end = await hero();
@@ -55,11 +62,11 @@ try {
   await frames(3);
   assert.equal((await hero()).x,stopped.x);
   assert.equal((await hero()).y,stopped.y);
-  await page.keyboard.up('w');
-  await page.keyboard.up('d');
+  await page.keyboard.up('ArrowUp');
+  await page.keyboard.up('ArrowRight');
   await page.keyboard.press('o');
   await page.locator('.options-panel').waitFor();
-  await page.keyboard.press('w');
+  await page.keyboard.press('ArrowUp');
   await page.keyboard.press('Escape');
   await frames(4);
   assert.equal((await hero()).y,stopped.y);

@@ -1,6 +1,6 @@
 export const defaults = {
   combat: 80, music: 65, ambience: 45, ui: 70,
-  shake: 65, flashes: true, detail: true, stop: true, filter: 0, physicalWASD: true
+  shake: 65, flashes: true, detail: true, stop: true, filter: 0
 };
 export type Preferences = typeof defaults;
 const key = 'embers:preferences:3';

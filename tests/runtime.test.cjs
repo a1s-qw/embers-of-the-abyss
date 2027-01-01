@@ -327,54 +327,36 @@ test('stat bonuses from removed words and auras cannot survive a refresh', () =>
   assert.ok(!rt.stats.activeRunewordIds.has('rw_enigma'));
   assert.ok(rt.stats.allSkillsBonus < 3);
 });
-test('WASD movement works across standard, Shift/CapsLock, non-QWERTY, and Chinese IME (229 / full-width) inputs', () => {
-  const { resolveMoveKey, resolveActionCode } = mod('engine/combatEngine');
+test('arrows move and aim a dash, while letter and IME letter events never move', () => {
+  const { resolveMoveKey } = mod('engine/combatEngine');
   const { rt, c } = setup();
-  const startX = rt.playerX;
-  const startY = rt.playerY;
-
-  // 1. Standard WASD & Shift/CapsLock uppercase
-  assert.equal(rt.pressKeyEvent({ key: 'w', code: 'KeyW', keyCode: 87 }), 'KeyW');
-  rt.update(0.1, c, 1280, 712);
-  assert.ok(rt.playerY < startY, 'W moves player up');
-  rt.releaseKeyEvent({ key: 'W', code: 'KeyW', keyCode: 87 });
-  assert.equal(rt.keysDown.size, 0);
-
-  // 2. Physical keys survive translations. Layout mode still supports Dvorak.
-  assert.equal(resolveMoveKey({ key: 'e', code: 'KeyD' }), 'KeyD');
-  assert.equal(resolveMoveKey({ key: 'z', code: 'KeyW' }), 'KeyW');
-  rt.pressKeyEvent({key:'a', code:'KeyA'});
-  rt.pressKeyEvent({key:'a', code:'KeyD'});
-  rt.releaseKeyEvent({key:'a', code:'KeyD'});
-  assert.deepEqual([...rt.keysDown], ['KeyA']);
-  rt.resetInput();
-  const original = preferences.physicalWASD;
-  try {
-    preferences.physicalWASD = false;
-    assert.equal(resolveMoveKey({ key: 'w', code: 'Comma' }), 'KeyW');
-    assert.equal(resolveMoveKey({ key: 'e', code: 'KeyD' }), null);
-    assert.equal(resolveActionCode({ key: 'e', code: 'KeyD' }), 'KeyE');
-  } finally { preferences.physicalWASD = original; }
-
-  // 3. Chinese IME (key === 'Process', keyCode === 229, code === 'KeyD') + swallowed keyup safety expiry
-  const beforeImeX = rt.playerX;
-  assert.equal(rt.pressKeyEvent({ key: 'Process', code: 'KeyD', keyCode: 229, isComposing: true }), 'KeyD');
-  rt.update(0.05, c, 1280, 712);
-  assert.ok(rt.playerX > beforeImeX, 'IME-intercepted D still moves player right');
-  for (let i = 0; i < 12; i++) rt.update(0.05, c, 1280, 712);
-  assert.ok(!rt.keysDown.has('KeyD'), 'Swallowed IME keyup auto-expires cleanly');
-
-  // 4. Full-width WASD & empty e.code fallback to keyCode
-  assert.equal(resolveMoveKey({ key: 'ａ', code: '' }), 'KeyA');
-  assert.equal(resolveMoveKey({ key: '', code: '', keyCode: 83 }), 'KeyS');
-
-  // 5. Dash follows held WASD direction even when mouse aims right
+  const start = [rt.playerX, rt.playerY];
+  for (const ch of 'WASD') {
+    for (const key of [ch,ch.toLowerCase(),'Process']) {
+      const e = {key,code:'Key'+ch,keyCode:key==='Process'?229:ch.charCodeAt(0)};
+      assert.equal(rt.pressKeyEvent(e),null);
+      rt.update(1/60,c,1280,712);
+      rt.releaseKeyEvent(e);
+      assert.deepEqual([rt.playerX,rt.playerY],start);
+    }
+  }
+  assert.equal(resolveMoveKey({key:'ａ'}),null);
+  assert.equal(resolveMoveKey({keyCode:87}),null);
+  assert.equal(resolveMoveKey({key:'Left'}),'ArrowLeft');
+  assert.equal(resolveMoveKey({keyCode:38}),'ArrowUp');
+  assert.equal(resolveMoveKey({keyCode:0,which:40}),'ArrowDown');
+  assert.deepEqual(rt.getMoveVector(new Set(['KeyW','KeyA','s','D'])),{mx:0,my:0});
+  rt.pressKeyEvent({key:'Process',code:'ArrowRight',keyCode:229,isComposing:true});
+  rt.update(.05,c,1280,712);
+  assert.ok(rt.playerX>start[0]);
+  for(let i=0;i<12;i++) rt.update(.05,c,1280,712);
+  assert.equal(rt.keysDown.size,0);
   rt.mouseScreenX = 1200;
   rt.mouseScreenY = 356;
-  rt.pressKeyEvent({ key: 'a', code: 'KeyA' });
+  rt.pressKeyEvent({key:'ArrowLeft'});
   rt.triggerDash();
-  assert.ok(rt.dashVx < -400, 'Dash follows held A (left) direction');
-  rt.releaseKeyEvent({ key: 'a', code: 'KeyA' });
+  assert.ok(rt.dashVx < -400, 'Dash follows held left arrow');
+  rt.releaseKeyEvent({key:'ArrowLeft'});
 });
 test('right-click / mouse-gesture / side-button navigation guard and stuck-button self-healing behave deterministically', () => {
   const {
@@ -411,14 +393,14 @@ test('right-click / mouse-gesture / side-button navigation guard and stuck-butto
   assert.equal(resolveActionCode({ key: 'Tab', code: 'Tab', keyCode: 9 }), 'Tab');
 });
 
-test('WASD taps between frames move exactly once, including IME input, and reset cancels pending movement', () => {
+test('Arrow taps between frames move exactly once, including IME input, and reset cancels pending movement', () => {
   const { rt, c } = setup();
   const tick = () => rt.update(1 / 120, c, 1280, 712);
   for (const [key, dx, dy, facing] of [
-    ['w', 0, -1, 'up'], ['a', -1, 0, 'left'], ['s', 0, 1, 'down'], ['d', 1, 0, 'right']
+    ['ArrowUp', 0, -1, 'up'], ['ArrowLeft', -1, 0, 'left'], ['ArrowDown', 0, 1, 'down'], ['ArrowRight', 1, 0, 'right']
   ]) {
     const x = rt.playerX, y = rt.playerY;
-    const code = 'Key' + key.toUpperCase();
+    const code = key;
     rt.pressKeyEvent({ key, code });
     rt.releaseKeyEvent({ key, code });
     assert.equal(rt.keysDown.size, 0);
@@ -431,7 +413,7 @@ test('WASD taps between frames move exactly once, including IME input, and reset
     assert.deepEqual([rt.playerX, rt.playerY], end);
   }
   const before = rt.playerX;
-  const ime = { key: 'e', code: 'KeyA', isComposing: true, keyCode: 229 };
+  const ime = { key: 'Process', code: 'ArrowLeft', isComposing: true, keyCode: 229 };
   rt.pressKeyEvent(ime);
   rt.releaseKeyEvent(ime);
   tick();
@@ -448,14 +430,14 @@ test('walking moves the hero on screen, follows at the camera boundary and stops
   const { rt, c } = setup();
   const start = rt.playerX;
   const tick = () => rt.update(1 / 60, c, 1280, 712);
-  rt.pressKeyEvent({ key: 'd' });
+  rt.pressKeyEvent({ key: 'ArrowRight' });
   for (let i = 0; i < 25; i++) tick();
   assert.ok(rt.playerX > start + 40);
   assert.equal(rt.cameraX, start);
   for (let i = 0; i < 55; i++) tick();
   assert.ok(rt.cameraX > start);
   assert.ok(rt.playerX - rt.cameraX <= 180);
-  rt.releaseKeyEvent({ key: 'd' });
+  rt.releaseKeyEvent({ key: 'ArrowRight' });
   const end = [rt.playerX, rt.cameraX];
   for (let i = 0; i < 30; i++) tick();
   assert.deepEqual([rt.playerX, rt.cameraX], end);
@@ -467,20 +449,20 @@ test('opposed keys cancel, diagonal walking stays normalized and frozen taps are
   const { rt, c } = setup();
   const tick = () => rt.update(1 / 60, c, 1280, 712);
   const x = rt.playerX, y = rt.playerY;
-  rt.pressKeyEvent({ key: 'a' });
-  rt.pressKeyEvent({ key: 'd' });
+  rt.pressKeyEvent({ key: 'ArrowLeft' });
+  rt.pressKeyEvent({ key: 'ArrowRight' });
   tick();
   assert.equal(rt.playerX, x);
-  rt.releaseKeyEvent({ key: 'a' });
-  rt.pressKeyEvent({ key: 'w' });
+  rt.releaseKeyEvent({ key: 'ArrowLeft' });
+  rt.pressKeyEvent({ key: 'ArrowUp' });
   tick();
   assert.ok(rt.playerX > x && rt.playerY < y);
   assert.ok(Math.abs(Math.hypot(rt.playerX - x, rt.playerY - y) - 158 * rt.stats.moveSpeedMult / 60) < 1e-6);
   rt.resetInput();
   const end = [rt.playerX, rt.playerY];
   rt.frozenFor = 0.01;
-  rt.pressKeyEvent({ key: 'a' });
-  rt.releaseKeyEvent({ key: 'a' });
+  rt.pressKeyEvent({ key: 'ArrowLeft' });
+  rt.releaseKeyEvent({ key: 'ArrowLeft' });
   tick();
   tick();
   assert.deepEqual([rt.playerX, rt.playerY], end);
@@ -494,7 +476,7 @@ test('training runs safely in town, persists its kit and cannot be farmed by rep
   const { rt, current, callbacks } = setup();
   const train = rt.training;
   train.go(0);
-  rt.pressKeyEvent({ key:'s' });
+  rt.pressKeyEvent({ key:'ArrowDown' });
   for (let i=0;i<8;i++) rt.update(.05,current(),1280,712);
   rt.resetInput();
   assert.equal(train.step,1);
@@ -503,7 +485,7 @@ test('training runs safely in town, persists its kit and cannot be farmed by rep
   for (let i=0;i<34;i++) rt.update(.05,current(),1280,712);
   assert.equal(rt.hp,hp);
   assert.equal(train.step,2);
-  rt.pressKeyEvent({key:'d'});
+  rt.pressKeyEvent({key:'ArrowRight'});
   rt.triggerDash();
   rt.resetInput();
   for(let i=0;i<34;i++) rt.update(.05,current(),1280,712);
