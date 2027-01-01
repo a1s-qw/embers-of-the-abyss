@@ -23,16 +23,10 @@ try {
   const synthetic = (type, init)=>page.evaluate(([type,init])=>{
     document.activeElement.dispatchEvent(new KeyboardEvent(type,{...init,bubbles:true,cancelable:true}));
   },[type,init]);
-  for (const letter of 'wasd') {
-    const start = await hero();
-    await page.keyboard.down(letter);
-    await frames(4);
-    await page.keyboard.up(letter);
-    await frames(2);
-    const end = await hero();
-    assert.deepEqual([end.x,end.y],[start.x,start.y],letter+' should not move');
-  }
   for (const [key,axis,sign] of [
+    ['w','y',-1],['s','y',1],['a','x',-1],['d','x',1],
+    [{key:'Process',isComposing:true,code:'KeyA'},'x',-1],
+    [{key:'Process',isComposing:true,code:'KeyD'},'x',1],
     ['ArrowUp','y',-1],['ArrowDown','y',1],['ArrowLeft','x',-1],['ArrowRight','x',1],
     [{key:'Process',isComposing:true,code:'ArrowDown'},'y',1]
   ]) {
@@ -50,8 +44,8 @@ try {
     await frames(3);
     assert.equal((await hero())[axis],released[axis]);
   }
-  await page.keyboard.down('ArrowUp');
-  await page.keyboard.down('ArrowRight');
+  await page.keyboard.down('w');
+  await page.keyboard.down('d');
   const start = await hero();
   await frames(3);
   const end = await hero();
@@ -62,16 +56,40 @@ try {
   await frames(3);
   assert.equal((await hero()).x,stopped.x);
   assert.equal((await hero()).y,stopped.y);
-  await page.keyboard.up('ArrowUp');
-  await page.keyboard.up('ArrowRight');
+  await page.keyboard.up('w');
+  await page.keyboard.up('d');
   await page.keyboard.press('o');
   await page.locator('.options-panel').waitFor();
   await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('w');
   await page.keyboard.press('Escape');
   await frames(4);
   assert.equal((await hero()).y,stopped.y);
   await page.getByRole('button',{name:'关闭按键检测'}).click();
   assert.equal(await page.locator('[data-testid="movement-check"]').count(),0);
+  // Verify the normal entry without the input diagnostics enabled.
+  await page.goto('http://127.0.0.1:8080/');
+  await page.click('#btn-enter-abyss');
+  await page.waitForFunction(()=>window.hero?.frame>3);
+  const origin=await hero();
+  await page.keyboard.down('a');
+  await page.keyboard.down('ArrowLeft');
+  await frames(3);
+  await page.keyboard.up('ArrowLeft');
+  const midway=await hero();
+  await frames(3);
+  assert.ok(midway.x<origin.x && (await hero()).x<midway.x);
+  await page.keyboard.up('a');
+  await page.keyboard.press('i');
+  await page.locator('.bag-grid').waitFor();
+  const input=page.getByPlaceholder('装备名称');
+  {
+    await input.click();
+    await page.keyboard.type('wasd');
+    assert.equal(await input.inputValue(),'wasd');
+  }
+  await page.keyboard.press('Escape');
+  await frames(3);
   assert.deepEqual(errors,[]);
   console.log('Movement checks passed');
 } finally { await browser.close(); }

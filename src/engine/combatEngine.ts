@@ -219,7 +219,7 @@ export interface HudSnapshot {
 
 export type NpcPanelKind = 'blacksmith' | 'runemaster' | 'gambler' | 'stash' | 'waypoint';
 
-export type MoveKeyCode = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
+export type MoveKeyCode = 'KeyW' | 'KeyA' | 'KeyS' | 'KeyD' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
 
 export interface KeyLikeEvent {
   code?: string;
@@ -235,17 +235,29 @@ export function isImeKeyEvent(e: KeyLikeEvent): boolean {
 }
 
 export function resolveMoveKey(e: KeyLikeEvent): MoveKeyCode | null {
-  // Prefer the physical arrow, including IME events reported as "Process".
+  // Track physical keys separately so letting go of W cannot release ArrowUp.
+  // IMEs may report "Process" even when the physical key is known.
   switch (e.code) {
+    case 'KeyW': case 'KeyA': case 'KeyS': case 'KeyD':
     case 'ArrowUp': case 'ArrowDown': case 'ArrowLeft': case 'ArrowRight': return e.code;
   }
-  switch (e.key) {
+  // Fall back for virtual keyboards and browsers without physical codes.
+  if (e.code && e.code !== 'Unidentified') return null;
+  switch (e.key?.normalize('NFKC')) {
+    case 'W': case 'w': return 'KeyW';
+    case 'A': case 'a': return 'KeyA';
+    case 'S': case 's': return 'KeyS';
+    case 'D': case 'd': return 'KeyD';
     case 'ArrowUp': case 'Up': return 'ArrowUp';
     case 'ArrowDown': case 'Down': return 'ArrowDown';
     case 'ArrowLeft': case 'Left': return 'ArrowLeft';
     case 'ArrowRight': case 'Right': return 'ArrowRight';
   }
   switch (e.keyCode || e.which) {
+    case 87: return 'KeyW';
+    case 65: return 'KeyA';
+    case 83: return 'KeyS';
+    case 68: return 'KeyD';
     case 37: return 'ArrowLeft';
     case 38: return 'ArrowUp';
     case 39: return 'ArrowRight';
@@ -819,10 +831,10 @@ export class DungeonCombatRuntime {
   public getMoveVector(keys: ReadonlySet<string> = this.keysDown): { mx: number; my: number } {
     let mx = 0;
     let my = 0;
-    if (keys.has('ArrowUp')) my -= 1;
-    if (keys.has('ArrowDown')) my += 1;
-    if (keys.has('ArrowLeft')) mx -= 1;
-    if (keys.has('ArrowRight')) mx += 1;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) my -= 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) my += 1;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
     return { mx, my };
   }
 
@@ -2422,7 +2434,7 @@ export class DungeonCombatRuntime {
       }
     }
 
-    // Player Movement (Arrow keys + Dash burst)
+    // Player Movement (WASD, arrows and dash)
     const { x: worldMouseX, y: worldMouseY } = this.screenToWorld(canvasW, canvasH);
     this.aimAngle = Math.atan2(worldMouseY - this.playerY, worldMouseX - this.playerX);
     this.updateFacingFromAngle(this.aimAngle);

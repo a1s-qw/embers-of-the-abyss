@@ -327,25 +327,49 @@ test('stat bonuses from removed words and auras cannot survive a refresh', () =>
   assert.ok(!rt.stats.activeRunewordIds.has('rw_enigma'));
   assert.ok(rt.stats.allSkillsBonus < 3);
 });
-test('arrows move and aim a dash, while letter and IME letter events never move', () => {
+test('WASD uses physical codes with IME, full-width and legacy fallbacks', () => {
   const { resolveMoveKey } = mod('engine/combatEngine');
-  const { rt, c } = setup();
-  const start = [rt.playerX, rt.playerY];
-  for (const ch of 'WASD') {
-    for (const key of [ch,ch.toLowerCase(),'Process']) {
-      const e = {key,code:'Key'+ch,keyCode:key==='Process'?229:ch.charCodeAt(0)};
-      assert.equal(rt.pressKeyEvent(e),null);
+  for (const [ch, dx, dy] of [['W',0,-1],['A',-1,0],['S',0,1],['D',1,0]]) {
+    const code = 'Key'+ch;
+    for (const e of [{code,key:'Process',keyCode:229,isComposing:true},{key:ch},{key:ch.toLowerCase()},
+      {key:String.fromCharCode(ch.charCodeAt(0)+0xfee0)},{keyCode:ch.charCodeAt(0)},{which:ch.charCodeAt(0)}]) {
+      const { rt, c } = setup();
+      const x = rt.playerX, y = rt.playerY;
+      assert.equal(rt.pressKeyEvent(e), code);
       rt.update(1/60,c,1280,712);
-      rt.releaseKeyEvent(e);
-      assert.deepEqual([rt.playerX,rt.playerY],start);
+      assert.deepEqual([Math.sign(rt.playerX-x),Math.sign(rt.playerY-y)],[dx,dy]);
+      rt.releaseKeyEvent({code});
+      assert.equal(rt.keysDown.size,0);
     }
   }
-  assert.equal(resolveMoveKey({key:'ａ'}),null);
-  assert.equal(resolveMoveKey({keyCode:87}),null);
+  assert.equal(resolveMoveKey({code:'KeyW',key:'z'}),'KeyW');
+  assert.equal(resolveMoveKey({code:'KeyZ',key:'w'}),null);
+  assert.equal(resolveMoveKey({code:'KeyI',key:'i'}),null);
   assert.equal(resolveMoveKey({key:'Left'}),'ArrowLeft');
   assert.equal(resolveMoveKey({keyCode:38}),'ArrowUp');
   assert.equal(resolveMoveKey({keyCode:0,which:40}),'ArrowDown');
-  assert.deepEqual(rt.getMoveVector(new Set(['KeyW','KeyA','s','D'])),{mx:0,my:0});
+});
+
+test('mixed movement keys share speed, release independently and steer dash', () => {
+  const { rt } = setup();
+  const press = code => rt.pressKeyEvent({code});
+  const up = code => rt.releaseKeyEvent({code});
+  press('KeyW'); press('ArrowUp'); press('KeyD');
+  assert.deepEqual(rt.getMoveVector(),{mx:1,my:-1});
+  up('ArrowUp');
+  assert.deepEqual(rt.getMoveVector(),{mx:1,my:-1});
+  press('ArrowDown'); press('KeyA');
+  assert.deepEqual(rt.getMoveVector(),{mx:0,my:0});
+  up('KeyD'); up('KeyA'); up('ArrowDown');
+  rt.triggerDash();
+  assert.ok(rt.dashVy < -400);
+  rt.resetInput();
+  assert.deepEqual(rt.getMoveVector(),{mx:0,my:0});
+});
+
+test('arrows move and aim a dash, stale IME movement times out', () => {
+  const { rt, c } = setup();
+  const start = [rt.playerX, rt.playerY];
   rt.pressKeyEvent({key:'Process',code:'ArrowRight',keyCode:229,isComposing:true});
   rt.update(.05,c,1280,712);
   assert.ok(rt.playerX>start[0]);
