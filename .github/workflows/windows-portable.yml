@@ -1,0 +1,28 @@
+name: Build Windows portable
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - run: node --check server.js
+      - run: node --expose-gc --test tests/runtime.test.cjs
+        env:
+          EMBERS_SOAK: 1
+      - run: npm run desktop
+      - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
+      - name: Save portable package
+        run: python tests/package-windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Embers-4.2-win64
+          path: Embers-4.2-win64.zip
+          if-no-files-found: error
