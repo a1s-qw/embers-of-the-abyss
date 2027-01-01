@@ -23,6 +23,6 @@ jobs:
         run: python tests/package-windows.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Embers-4.2-win64
+          name: Embers-5.2-win64
           path: Embers-4.2-win64.zip
           if-no-files-found: error

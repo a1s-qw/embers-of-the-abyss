@@ -4,9 +4,9 @@ p=pathlib.Path('portable')
 p.mkdir(exist_ok=True)
 exe=pathlib.Path('src-tauri/target/release/Embers.exe')
 assert exe.read_bytes()[:2]==b'MZ'
-with zipfile.ZipFile('Embers-4.2-win64.zip','w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+with zipfile.ZipFile('Embers-5.2-win64.zip','w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
     z.write(exe,'Embers.exe')
-    z.write('docs/CLIENT_42.md','README.md')
+    z.write('docs/CLIENT_52.md','README.md')
     z.write('dist/THIRD_PARTY_V31.md','THIRD_PARTY_V31.md')
 data=pathlib.Path('Embers-4.2-win64.zip').read_bytes()
 sha=lambda b:hashlib.sha256(b).hexdigest()

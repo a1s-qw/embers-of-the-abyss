@@ -1,6 +1,7 @@
 import type { CharacterSave, EquipmentItem, SkillDef, WeaponCategory } from '../types/game';
 import { ASSET_MANIFEST } from '../data/assetManifest';
 export const styles = {
+  spear:{attack:'贯阵刺',desc:'沿窄角刺出长枪，在枪尖处伤害更高',reach:158,half:.27,color:'#a6e6f5',power:1.02},
   sword:{attack:'弧光斩',desc:'剑锋扫过前方扇面',reach:78,half:1.35,color:'#ffe4aa',power:1},
   axe:{attack:'破阵重劈',desc:'前方重劈，命中时短暂停顿',reach:85,half:1.04,color:'#ff904b',power:1.16},
   dagger:{attack:'影刺',desc:'近距离窄角突刺，攻速快',reach:63,half:0.58,color:'#b2fdab',power:1.08},

@@ -44,7 +44,7 @@ class PixelAssetCache {
 
   public async preloadCore(): Promise<void> {
     if (this.preload) return this.preload;
-    const urls = new Set<string>(['/assets/embers/effects.png']);
+    const urls = new Set<string>(['/assets/embers/effects.png','/assets/embers/grove.png']);
     Object.values(ASSET_MANIFEST.heroes).forEach((h) => urls.add(h.sheet));
     Object.values(ASSET_MANIFEST.animMonsters).forEach((m) => urls.add(m.sheet));
     Object.values(ASSET_MANIFEST.staticMonsters).forEach((u) => urls.add(u));

@@ -240,7 +240,8 @@ export const ITEM_BASES: ItemBaseDef[] = [
   { id: 'rg_1', name: '曜石指环', slot: 'ringLeft', minILvl: 1, iconList: ASSET_MANIFEST.items.rings, armor: 0, maxSockets: 1, implicit: { stat: 'allRes', value: 8 } },
   { id:'sc_1', name:'残月战镰', slot:'mainHand', weaponCategory:'scythe', minILvl:1,
     iconList:[ASSET_MANIFEST.items.uniques_weapon[11]], wMin:10, wMax:19, atkRate:1.14, maxSockets:4,
-    implicit:{stat:'lifeOnHit',value:2} }
+    implicit:{stat:'lifeOnHit',value:2} },
+  {id:'sp_1',name:'巡林长枪',slot:'mainHand',weaponCategory:'spear',minILvl:1,iconList:ASSET_MANIFEST.items.swords,wMin:9,wMax:19,atkRate:1.1,maxSockets:4,classAffinity:'vanguard'}
 ];
 
 // ============================================================================

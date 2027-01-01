@@ -54,6 +54,7 @@ export interface RoomRect {
 }
 
 export interface DungeonMap {
+  grove?:number;
   expedition?: import('./expedition').Mode;
   ritual?: import('../types/game').Sigil;
   isTown: boolean;

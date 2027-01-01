@@ -115,7 +115,7 @@ export class Expedition {
   constructor(private g:Game){
     const map=g.map;
     this.mode=map.expedition;
-    if(map.isTown||map.ritual||map.mapTier===17)return;
+    if(map.grove!==undefined||map.isTown||map.ritual||map.mapTier===17)return;
     const rooms=map.rooms.slice(1,-1);
     if(!this.mode){
       if(rooms.length){

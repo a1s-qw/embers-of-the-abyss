@@ -26,7 +26,7 @@ export type EquipSlot =
 
 export type ItemRarity = 'common' | 'magic' | 'rare' | 'set' | 'legendary' | 'runeword';
 
-export type WeaponCategory = 'sword' | 'axe' | 'dagger' | 'bow' | 'staff' | 'scythe';
+export type WeaponCategory = 'sword' | 'axe' | 'dagger' | 'bow' | 'staff' | 'scythe' | 'spear';
 
 export type ElementType = 'physical' | 'fire' | 'cold' | 'lightning' | 'poison' | 'chaos';
 
@@ -330,7 +330,17 @@ export interface ContractPeriod {
   rituals: number;
   claimed: string[];
 }
+export interface BellProgress {
+  scene:number;
+  step:number;
+  vow?:'fire'|'mercy';
+  memories:number;
+  flawless?:boolean;
+  hunts?:number;
+}
 export interface CharacterSave {
+  bell?:BellProgress;
+  school?:string;
   towerBest?: number;
   badges?: number;
   sigils?: Record<Sigil, number>;

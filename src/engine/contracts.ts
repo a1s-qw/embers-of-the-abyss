@@ -11,7 +11,7 @@ export const rituals = {
 } as const;
 export const summonDust=20, summonSeals=3, price=120;
 export const counts=(c:CharacterSave)=>c.sigils ?? {ember:0,frost:0,thorn:0};
-export const armory = {sw_1:'阔剑',ax_1:'战斧',dg_1:'匕首',sc_1:'战镰',bw_1:'猎弓',st_1:'法杖'};
+export const armory = {sw_1:'阔剑',ax_1:'战斧',dg_1:'匕首',sc_1:'战镰',bw_1:'猎弓',st_1:'法杖',sp_1:'长枪'};
 export const weaponPrice=(c:CharacterSave)=>40+c.level*10;
 export const jobs = [
   {id:'patrol',period:'day',goal:'kills',title:'击杀野外敌人',target:15,gold:150,dust:8,seal:'ember',amount:1},
@@ -52,10 +52,10 @@ export function claim(a:AccountSaveState,id:string,now=Date.now()){
 export function shop(a:AccountSaveState,id:string,town:boolean){
   const c=active(a);
   if(!town||c.dead) return a;
-  if(Object.hasOwn(armory,id)){
+  if(id==='oh_sh1'||Object.hasOwn(armory,id)){
     const cost=weaponPrice(c);
     if(c.inventory.length>=BAG_CAPACITY||c.gold<cost) return a;
-    const item=generateEquipment({classId:c.classId,magicFind:0,iLvl:c.level,forceSlot:'mainHand',forceBaseId:id,forceRarity:'common'});
+    const item=generateEquipment({classId:c.classId,magicFind:0,iLvl:c.level,forceSlot:id==='oh_sh1'?'offHand':'mainHand',forceBaseId:id,forceRarity:'common'});
     return commit(a,{...c,gold:c.gold-cost,inventory:[...c.inventory,item]});
   }
   const seal=seals.find(k=>k===id);
