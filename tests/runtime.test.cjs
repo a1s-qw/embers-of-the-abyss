@@ -562,3 +562,112 @@ test('feedback budget, cooldown and class-specific hit cues',()=>{
   assert.equal(fx.bursts.length,0);
   assert.equal(fx.stop(.036),.036);
 });
+
+const guild=mod('engine/contracts');
+function gear(id,cls='vanguard'){
+  return generateEquipment({classId:cls,iLvl:1,forceRarity:'common',magicFind:0,forceSlot:'mainHand',forceBaseId:id});
+}
+test('recycling is atomic, keeps maps and locks, returns sockets, credits only existing items',()=>{
+  const a=createDefaultAccountState(),c=a.characters[0],item=gear('sc_1');
+  c.inventory=[{...item,locked:true},{...item,uid:'stone',isMapStone:true},
+    ...['common','magic','rare','set','legendary','runeword'].map((rarity,i)=>({...item,uid:'g'+i,rarity,maxSockets:3,
+      sockets:[i===4?{...ALL_RUNES[0],kind:'rune'}:null,null,null]}))];
+  const ids=new Set(c.inventory.map(i=>i.uid));
+  const next=guild.salvage(a,ids), hero=next.characters[0];
+  assert.deepEqual(hero.inventory,c.inventory.slice(0,2));
+  assert.equal(hero.socketablesBag.length,1);
+  assert.equal(hero.sigils.ember,7);
+  assert.equal(next.currencies.dust-a.currencies.dust,103);
+  assert.equal(hero.contracts.day.salvaged,6);
+  assert.equal(guild.salvage(next,ids),next);
+  assert.equal(guild.claim(next,'recycle').characters[0].gold,hero.gold+120);
+});
+test('Beijing midnight, Monday reset, save round trip and single claims',()=>{
+  const sun=Date.parse('2027-01-03T15:59:59Z'), a=createDefaultAccountState();
+  for(let i=0;i<15;i++) a.characters[0]=guild.creditKill(a.characters[0],i===0,undefined,undefined,sun);
+  const b=guild.claim(a,'patrol',sun);
+  assert.equal(b.characters[0].gold,330);
+  assert.equal(guild.claim(b,'patrol',sun),b);
+  const c=importSaveCode(exportSaveCode(b)).characters[0];
+  assert.equal(guild.periods(c,sun).day.kills,15);
+  assert.equal(guild.periods(c,sun+1000).week.kills,0);
+  assert.equal(guild.periods(c,sun+1000).day.claimed.length,0);
+  const monday=guild.creditKill(c,false,undefined,undefined,sun+1000);
+  assert.equal(guild.periods(monday,sun+86401000).week.kills,1);
+  assert.equal(guild.periods(monday,sun+86401000).day.kills,0);
+});
+test('town purchases and summons check funds, bag and location on every transaction',()=>{
+  let a=createDefaultAccountState();
+  assert.equal(guild.shop(a,'ember',false),a);
+  assert.equal(guild.payRitual(a,'ember',true),a);
+  a.characters[0].gold=360;
+  for(let i=0;i<3;i++)a=guild.shop(a,'ember',true);
+  assert.equal(a.characters[0].gold,0);
+  assert.equal(guild.shop(a,'ember',true),a);
+  assert.equal(guild.payRitual(a,'ember',false),a);
+  const b=guild.payRitual(a,'ember',true);
+  assert.equal(b.currencies.dust,15);
+  assert.equal(b.characters[0].sigils.ember,0);
+  assert.equal(guild.payRitual(b,'ember',true),b);
+});
+test('three rituals pay distinct sets exactly once, fill missing pieces, grant real bonuses and preserve overflow',()=>{
+  for(const id of guild.seals){
+    const {callbacks,current,c}=setup();
+    const map=guild.arena(id,c.level,'normal');
+    assert.ok(!map.props.some(p=>p.kind==='portal_next'));
+    const rt=new DungeonCombatRuntime(map,c,callbacks);
+    assert.equal(rt.monsters.length,1);
+    const boss=rt.monsters[0];
+    assert.equal(boss.name,guild.rituals[id].name);
+    rt.handleMonsterDeath(boss,c);rt.handleMonsterDeath(boss,c);
+    assert.equal(current().contracts.week.rituals,1);
+    let hero=current();
+    for(let i=0;i<3;i++)hero=guild.creditKill(hero,true,id);
+    assert.equal(hero.inventory.length,4);
+    assert.equal(new Set(hero.inventory.map(i=>i.slot)).size,4);
+    assert.ok(hero.inventory.every(i=>i.setId===guild.rituals[id].set&&i.locked));
+    hero.equipment=Object.fromEntries(hero.inventory.map(i=>[i.slot,i]));
+    const stats=computeCharacterStats(hero,'normal');
+    assert.ok(stats.activeSetBonuses[0].active4);
+    assert.ok(id==='ember'?stats.lifeOnHit>=8:id==='frost'?stats.chainCountBonus>=1:stats.projCountBonus>=2);
+    hero.inventory=Array.from({length:40},()=>gear('sw_1'));
+    hero=guild.creditKill(hero,true,id);
+    assert.equal(hero.uncollected.length,1);
+    const a={...createDefaultAccountState(),characters:[hero],activeCharId:hero.id};
+    assert.equal(guild.collect(a),a);
+    hero.inventory.pop();
+    const b=guild.collect(importSaveCode(exportSaveCode(a)));
+    assert.equal(b.characters[0].inventory.length,40);
+    assert.equal(b.characters[0].uncollected.length,0);
+  }
+});
+test('every class follows its main hand, arrows and orbs hit only after travelling',()=>{
+  for(const cls of ['vanguard','arcanist','ranger'])for(const id of Object.keys(guild.armory)){
+    const {rt,c,target}=setup(cls);
+    c.equipment.mainHand=gear(id,cls);
+    rt.refreshStats(c);
+    const dist=id==='bw_1'||id==='st_1'?160:44;
+    target.x=rt.playerX+dist;
+    cast(rt,c,c.hotbar[0],undefined,dist);
+    if(dist===160){
+      assert.equal(target.hp,target.maxHp);
+      assert.equal(rt.slashes.length,0);
+      assert.equal(rt.projectiles[0].shape,id==='bw_1'?'arrow':'orb');
+      for(let i=0;i<12;i++)rt.updateProjectiles(.04,c);
+    }else assert.equal(rt.slashes[0].weapon,c.equipment.mainHand.weaponCategory);
+    assert.ok(target.hp<target.maxHp,cls+' '+id);
+  }
+});
+test('legacy scythes reach side targets, ranged whirlwind uses missiles, and outdoor bosses guarantee seals',()=>{
+  const {rt,c,target,callbacks,current}=setup();
+  c.equipment.mainHand={...gear('ax_1'),uniqueId:'u_reaper_toll'};
+  target.x=rt.playerX;target.y+=90;
+  cast(rt,c,'vg_cleave');
+  assert.ok(target.hp<target.maxHp);
+  c.equipment.mainHand=gear('bw_1');
+  cast(rt,c,'vg_whirlwind');
+  assert.equal(rt.projectiles.filter(p=>p.shape==='arrow').length,8);
+  const wild=new DungeonCombatRuntime(generateDungeonMap({difficulty:'normal',globalFloor:1}),c,callbacks);
+  wild.handleMonsterDeath(wild.monsters.find(m=>m.tier==='boss'),c);
+  assert.equal(Object.values(current().sigils).reduce((a,b)=>a+b),1);
+});

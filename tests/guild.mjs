@@ -1,0 +1,48 @@
+import {chromium} from 'playwright-core';
+import assert from 'node:assert/strict';
+const browser=await chromium.launch({channel:'chrome',headless:true});
+try{
+  const p=await browser.newPage({viewport:{width:1366,height:768}});
+  const errors=[];
+  p.on('pageerror',e=>{console.log(e.message);errors.push(e.message)});
+  p.setDefaultTimeout(7000);
+  p.on('dialog',d=>d.accept());
+  await p.route('https://**',r=>r.abort());
+  await p.goto('http://127.0.0.1:8080/');
+  const key='embers_of_the_abyss_save_v2';
+  await p.waitForFunction(k=>!!localStorage.getItem(k),key);
+  await p.evaluate(k=>{
+    const a=JSON.parse(localStorage.getItem(k));a.characters[0].gold=3000;a.characters[0].level=2;
+    localStorage.setItem(k,JSON.stringify(a));
+  },key);
+  await p.reload();
+  await p.click('#btn-enter-abyss');
+  await p.waitForSelector('.game-canvas');
+  const click=name=>p.getByRole('button',{name,exact:true}).click();
+  await p.keyboard.press('j');
+  await p.getByText('每日任务',{exact:false}).waitFor();
+  await click('主城商城');
+  await click('购买猎弓 · 60 金币');
+  await click('购买战镰 · 60 金币');
+  for(let i=0;i<3;i++)await p.getByRole('button',{name:/购买一枚/}).first().click();
+  await p.keyboard.press('Escape');
+  await p.keyboard.press('i');
+  await p.locator('.bag-grid img').first().dblclick();
+  await p.getByRole('button',{name:/一键分解未锁定/}).click();
+  await p.getByText(/已分解 2 件/).waitFor();
+  await p.keyboard.press('Escape');
+  await p.locator('.skill-slot').first().waitFor();
+  assert.match(await p.locator('.skill-slot').first().getAttribute('title'),/穿云箭/);
+  await p.mouse.click(683,556);
+  await p.waitForTimeout(500);
+  await click('商城 / 召唤');
+  await p.getByRole('button',{name:'召唤首领'}).first().click();
+  await p.locator('.minimap-label').filter({hasText:'契印祭场'}).waitFor();
+  await p.waitForTimeout(600);
+  const a=await p.evaluate(k=>JSON.parse(localStorage.getItem(k)),key);
+  assert.equal(a.characters[0].sigils.ember,0);
+  assert.equal(a.characters[0].contracts.day.salvaged,2);
+  assert.equal(a.characters[0].equipment.mainHand.weaponCategory,'bow');
+  assert.deepEqual(errors,[]);
+  console.log('Guild journey passed');
+}finally{await browser.close()}
