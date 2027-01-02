@@ -1,0 +1,36 @@
+name: Bell 5.2
+on:
+  push:
+    branches: [codex/bell-journey52]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - run: node --check server.js
+      - run: npm run build
+      - run: node --expose-gc --test tests/runtime.test.cjs
+        env:
+          EMBERS_SOAK: 1
+      - run: |
+          npm install --no-save --no-audit --no-fund playwright-core@1.55.0
+          node server.js &
+          node tests/bell.mjs
+          node tests/keyboard.mjs
+          node tests/guild.mjs
+          node tests/expedition.mjs
+          node tests/windows.mjs
+          node tests/salvo.mjs
+          node tests/performance.mjs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Embers-5.2-web
+          path: dist
