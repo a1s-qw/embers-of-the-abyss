@@ -1,0 +1,92 @@
+name: Bell 5.2
+on:
+  push:
+    branches: [codex/bell-client52]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - run: node --check server.js
+      - run: npm run build
+      - run: node --expose-gc --test tests/runtime.test.cjs
+        env:
+          EMBERS_SOAK: 1
+      - run: |
+          npm install --no-save --no-audit --no-fund playwright-core@1.55.0
+          node server.js &
+          node tests/keyboard.mjs
+          node tests/guild.mjs
+          node tests/expedition.mjs
+          node tests/windows.mjs
+          node tests/salvo.mjs
+          node tests/performance.mjs
+          if test -f tests/bell.mjs; then node tests/bell.mjs; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Embers-5.2-web
+          path: dist
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: bell-win-${{ github.run_id }}
+          restore-keys: bell-win-
+      - run: npm install --no-audit --no-fund
+      - run: npm run desktop
+      - run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
+      - run: |
+          python tests/package-windows.py
+          Expand-Archive 'Embers-5.2-win64.zip' -DestinationPath 'package52'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Embers-5.2-win64
+          path: package52
+      - name: Actual app boot and save
+        shell: powershell
+        run: |
+          [Console]::OutputEncoding=[System.Text.Encoding]::UTF8
+          Add-Type -AssemblyName UIAutomationClient
+          Add-Type -AssemblyName UIAutomationTypes
+          $dir="$env:LOCALAPPDATA\com.a1sqw.embers\Saves"
+          foreach($pass in 1,2){
+            $app=Start-Process .\package52\Embers.exe -WindowStyle Hidden -PassThru
+            try{
+              Start-Sleep -Seconds 9
+              $app.Refresh()
+              $root=[Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+              $sub=[Windows.Automation.TreeScope]::Descendants
+              $all=[Windows.Automation.Condition]::TrueCondition
+              $btn=$root.FindAll($sub,$all) | Where-Object {$_.Current.AutomationId -eq 'btn-enter-abyss'} | Select-Object -First 1
+              if(!$btn){throw "Unable to start"}
+              Write-Output "RESULT boot $pass $($btn.Current.Name)"
+              $btn.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+              Start-Sleep -Seconds 3
+              $book=$root.FindAll($sub,$all) | Where-Object {$_.Current.Name -like 'L*' -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button'} | Select-Object -First 1
+              if(!$book){throw "No journal"}
+              Write-Output "RESULT target $($book.Current.Name)"
+              $book.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+              Start-Sleep -Seconds 1
+              $buttons=$root.FindAll($sub,$all) | Where-Object {$_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button'}
+              $buttons | ForEach-Object { Write-Output $_.Current.Name }
+              if(!(Test-Path "$dir\account.json")){throw "Missing save file"}
+            } finally { if(!$app.HasExited){$app.CloseMainWindow()|Out-Null;if(!$app.WaitForExit(4000)){$app.Kill()}} }
+            Start-Sleep -Seconds 2
+          }
