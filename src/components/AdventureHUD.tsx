@@ -1,3 +1,4 @@
+import {BellTracker} from './BellBook';
 import {DisplayOptions} from './ClientPanel';
 import React, { useEffect, useRef, useState } from 'react';
 import { ASSET_MANIFEST } from '../data/assetManifest';
@@ -10,7 +11,7 @@ import '../styles/adventure.css';
 
 interface PanelProps { rt: DungeonCombatRuntime; close: () => void }
 
-export function Journey({rt, char, open}: {rt:DungeonCombatRuntime; char:CharacterSave; open:()=>void}) {
+export function Journey({rt, char, open,book}: {rt:DungeonCombatRuntime; char:CharacterSave; open:()=>void;book:(page:'story'|'school'|'workshop'|'moves')=>void}) {
   const { step, hasDrop } = rt.training;
   const cues = [
     ['试试身手', '按住 S 或 ↓ 向下走，靠近金色标记的木桩。'],
@@ -20,7 +21,7 @@ export function Journey({rt, char, open}: {rt:DungeonCombatRuntime; char:Charact
       : ['守望者的礼物', '跟随金色箭头，走近补给箱后按 E 开箱。'],
     ['穿戴装备', '按 I 打开行囊，双击手套穿戴，再按 Esc 返回。'],
     ['专精技能', '按 K 升级初始技能。升到角色 2 级，还能使用右键技能。'],
-    ['踏入王陵', '按 M 选择普通难度第 1 层。按 Tab 可查地图和路线。']
+    ['炉灰里的信', '按 L 追查小满的下落，或按 M 探索王陵。']
   ];
   const remaining = BAG_CAPACITY - char.inventory.length;
   const boss = rt.monsters.some(m=>m.tier==='boss' && m.hp>0);
@@ -36,7 +37,8 @@ export function Journey({rt, char, open}: {rt:DungeonCombatRuntime; char:Charact
       <div className="guide-progress"><i style={{width:(step+1)*100/7+'%'}} /></div>
       <div aria-live="polite"><strong>{cues[step][0]}</strong>　{cues[step][1]}</div>
     </section>}
-    {!rt.map.expedition && (rt.destination || !rt.map.isTown) && <button className="objective" onClick={open}>
+    <BellTracker rt={rt} c={char} open={book}/>
+    {!rt.map.expedition && rt.map.grove===undefined && (rt.destination || !rt.map.isTown) && <button className="objective" onClick={open}>
       <b>◇</b> {rt.destination ? rt.destination.label : boss ? '找到并击败本层守卫' : '守卫已倒下 · 前往裂隙'}　<kbd>Tab</kbd>
     </button>}
   </aside>;

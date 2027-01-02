@@ -29,7 +29,7 @@ export function record(c:CharacterSave):BellProgress{
   if(!b||!Number.isInteger(b.scene)||b.scene< -1||b.scene>finale+1||!Number.isInteger(b.step)||b.step<0||b.step>4)return initial();
   return b;
 }
-export function storyChange(a:AccountSaveState,action:'read'|'home'|'fire'|'mercy'|'hunt'){
+export function storyChange(a:AccountSaveState,action:'read'|'home'|'fire'|'mercy'){
   const c=active(a),b=record(c);
   if(c.dead)return a;
   if(action==='read'&&b.scene===-1)return commit(a,{...c,bell:{...b,scene:0}});
@@ -165,7 +165,7 @@ export class Chronicle {
     const {map}=this.g;
     if(this.hold)return this.hold;
     if(this.replay||this.progress.step===4)return this.boss;
-    if(map.grove===3)return;
+    if(map.grove===3)return map.props.find(p=>p.id.startsWith('bell-')&&!p.opened&&map.visibility[Math.floor(p.y/40)]?.[Math.floor(p.x/40)]===0);
     return map.props.find(p=>p.id==='bell-'+this.progress.step);
   }
   track(){

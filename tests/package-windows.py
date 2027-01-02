@@ -8,7 +8,7 @@ with zipfile.ZipFile('Embers-5.2-win64.zip','w',zipfile.ZIP_DEFLATED,compresslev
     z.write(exe,'Embers.exe')
     z.write('docs/CLIENT_52.md','README.md')
     z.write('dist/THIRD_PARTY_V31.md','THIRD_PARTY_V31.md')
-data=pathlib.Path('Embers-4.2-win64.zip').read_bytes()
+data=pathlib.Path('Embers-5.2-win64.zip').read_bytes()
 sha=lambda b:hashlib.sha256(b).hexdigest()
 manifest=dict(exe=sha(exe.read_bytes()),zip=sha(data),parts=[])
 for i in range(0,len(data),600000):

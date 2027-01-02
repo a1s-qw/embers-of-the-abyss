@@ -1,0 +1,49 @@
+.bell-back {z-index:125;background:radial-gradient(ellipse,#110f16b8,#05060adc)}
+.bell-book {width:min(952px,96vw);height:min(684px,93vh);position:relative;display:flex;flex-direction:column;background:#151a1c;color:#e4dbcd;border:1px solid #a68451;box-shadow:0 22px 100px #000c,0 0 0 4px #161311;line-height:1.65;font-size:14px}
+.bell-book>header,.bell-book>footer {display:flex;align-items:center;gap:12px;padding:14px 20px;background:#131317;border-bottom:1px solid #4d4237}
+.bell-book>header strong {font-size:21px;letter-spacing:.13em;color:#f3d29c}
+.bell-book nav {margin-right:auto}
+.bell-book button,.bell-book select {cursor:pointer;font:inherit;font-size:13px;padding:7px 11px;color:#e8d6b6;background:#262627;border:1px solid #554b40;border-radius:3px;margin:3px}
+.bell-book button:hover:not(:disabled),.bell-book button[aria-pressed=true]{background:#493523;color:#ffdc9b;border-color:#cb9855}
+.bell-book button.gold{background:linear-gradient(#eec486,#c58f54);color:#26180c;font-weight:800;padding:9px 20px}
+.bell-book button:disabled {opacity:.5;cursor:default}
+.bell-book>footer{border:0;border-top:1px solid #4d4237;color:#c8b496;font-size:13px;min-height:42px;padding:7px 20px}
+.bell-scroll{overflow:auto;overscroll-behavior:contain;flex:1;background:linear-gradient(116deg,#19333355,transparent 60%),radial-gradient(ellipse at 100% 5%,#45342255,transparent 58%)}
+.bell-columns{display:grid;grid-template-columns:1.38fr 1fr;min-height:100%}
+.bell-columns>section,.bell-columns>aside {padding:26px 30px;min-width:0}
+.bell-columns>aside {border-left:1px solid #524635;background:#0c101357}
+.bell-book h2,.bell-book h3,.bell-book p {margin:4px 0 14px}
+.bell-book h2 {color:#ffe5af;font-size:26px;letter-spacing:.07em}
+.bell-book h3{color:#f1ce90;font-size:16px;margin-top:16px}
+.bell-book p {color:#d0ccc1}
+.bell-book small {font-size:12px;letter-spacing:.04em;color:#99c4b9}
+.bell-book blockquote{margin:15px 0;padding:13px 18px;font:16px/1.9 var(--font-title);color:#f5dcab;background:#d6ad5d0b;border-left:2px solid #cb9a5b}
+.bell-heading,.bell-tabs,.bell-tabs button,.bell-skill,.bell-skill span{display:flex;align-items:center;gap:10px}
+.bell-emblem {width:84px;height:84px;color:#ddb574}
+.bell-steps {padding:0;list-style:none;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:20px 0 24px;font-size:12px}
+.bell-steps li{border-top:2px solid #454742;color:#97958f;padding-top:5px}
+.bell-steps b {display:block;font:13px var(--font-mono)}
+.bell-steps .passed {color:#80c6ac;border-color:#80c6ac}
+.bell-steps .here {color:#ffdc94;border-color:#ffbf5f}
+.bell-tabs {padding:12px 18px;border-bottom:1px solid #453f34;flex-wrap:wrap}
+.bell-tabs button {flex:1;justify-content:center}
+.bell-book img{width:28px;height:28px;image-rendering:pixelated}
+.bell-skill{flex-wrap:wrap;color:#b4e2d1;font-size:13px}
+.bell-row{display:grid;grid-template-columns:1fr auto;margin-bottom:12px;gap:3px;font-size:13px}
+.bell-row span,.bell-recommend strong{color:#efc280}
+.bell-row small,.bell-row progress{grid-column:1/-1}
+.bell-row progress{width:100%;height:5px;accent-color:#84d7b8}
+.bell-recommend{margin-bottom:9px}
+.bell-recommend small {display:block}
+.bell-book select{width:95%}
+.bell-track {display:grid;pointer-events:auto;border:1px solid #625137;border-left:2px solid #c39858;background:linear-gradient(90deg,#151718ed,#171616bc);padding:5px 9px;box-shadow:0 3px 14px #0004}
+.bell-track button{cursor:pointer;display:flex;justify-content:space-between;text-align:left;align-items:center;gap:7px;border:none;background:none;color:#efe7d8;font:12px/1.6 var(--font-body);padding:3px 0}
+.bell-track button:hover {color:#ffd988;background:#ffcc6811}
+.bell-track b {color:#e9c07d;white-space:nowrap}
+.bell-track span {text-align:right;overflow-wrap:anywhere}
+.bell-track small{font-size:11px;color:#94d9c5}
+.bell-compare {padding:6px 9px;font:12px/1.6 var(--font-body);background:#131f21;border-left:2px solid #84cdba;color:#b4e2d1}
+.bell-break {font-size:12px;color:#ffdb96;display:flex;gap:8px;align-items:center}
+.bell-break progress {height:7px;flex:1;accent-color:#f8ca71}
+@media(max-height:700px){.bell-columns>section,.bell-columns>aside{padding:14px 20px}.bell-book>header{padding:4px 12px}.bell-track button{padding:1px 0}.game-root .journey{bottom:111px;gap:3px}.journey .mentor{padding:4px 8px;font-size:11px}}
+@media(max-width:810px){.bell-columns{display:block}.bell-book>header strong{display:none}.bell-book button{padding:5px}.bell-book>header{gap:3px;flex-wrap:wrap}.bell-tabs{gap:3px}.bell-track button{flex-wrap:wrap}.bell-book h2{font-size:21px}}

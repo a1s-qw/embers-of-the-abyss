@@ -220,7 +220,7 @@ export interface HudSnapshot {
   dashCd: number;
   skillCds: number[];
   activeBuffs: { name: string; color: string; remain: number }[];
-  bossBar: { name: string; hp: number; maxHp: number; affixes: string[] } | null;
+  bossBar: { stagger:number;broken:number; name: string; hp: number; maxHp: number; affixes: string[] } | null;
   nearbyPrompt: { propId: string; label: string; subLabel?: string } | null;
   hoveredLoot: GroundLoot | null;
   dummyDps: { currentDps: number; maxHit: number; totalDmg: number } | null;
@@ -461,7 +461,7 @@ export class DungeonCombatRuntime {
     if(this.attuned==='spin'&&skill==='vg_whirlwind')this.mp=Math.min(this.stats.maxMp,this.mp+2);
     if(this.attuned==='shade'&&m.mark)dmg*=1.4;
     if(this.attuned==='storm'&&e==='lightning')m.shockTimer=2;
-    if(this.attuned==='venom'&&hand==='bow'){m.poisonTimer=4;m.poisonDps=Math.max(m.poisonDps,dmg*.2)}
+    if(this.attuned==='venom'&&hand==='bow'&&e!=='fire'){m.poisonTimer=4;m.poisonDps=Math.max(m.poisonDps,dmg*.2)}
     if(m.tactic===0&&(m.brace??0)>0&&!heavy&&Math.cos(m.guardAngle!-Math.atan2(this.playerY-m.y,this.playerX-m.x))>.3)dmg*=.4;
     if(m.tier==='boss'){
       if((m.brokenFor??0)>0)dmg*=1.4;
@@ -1832,7 +1832,7 @@ export class DungeonCombatRuntime {
         this.zones.push({
           id: `zn_bh_${this.seq++}`,
           fromPlayer: true,
-          kind: 'blackhole',
+          kind: 'blackhole',skill:this.casting,
           x: targetX,
           y: targetY,
           radius: rad,
@@ -3433,7 +3433,10 @@ export class DungeonCombatRuntime {
         for (const m of this.monsters) {
           if (m.hp <= 0 || m.tier === 'dummy') continue;
           const d = Math.hypot(m.x - z.x, m.y - z.y);
-          if(d<z.radius&&this.clearPath(m.x,m.y,z.x,z.y))m.gravity=1.2;
+          if(d<z.radius&&this.clearPath(m.x,m.y,z.x,z.y)){
+            if(z.skill==='sr_snare'){m.mark=2;m.slowUntil=this.totalTime+.6}
+            else m.gravity=1.2;
+          }
           if (d < z.radius && d > 12 && this.clearPath(m.x, m.y, z.x, z.y)) {
             const pull = ((z.pullStrength ?? 130) * dt) / (m.tier === 'boss' ? 3 : 1);
             const nx = m.x + ((z.x - m.x) / d) * pull;
@@ -3453,11 +3456,7 @@ export class DungeonCombatRuntime {
         if (z.fromPlayer) {
           for (const m of this.monsters) {
             if (m.hp > 0 && Math.hypot(m.x - z.x, m.y - z.y) <= z.radius + m.tpl.radius && this.clearPath(z.x, z.y, m.x, m.y)) {
-              if(z.skill==='ar_meteor'&&m.gravity){
-                m.gravity=0;this.feedback.emit('arcane',m.x,m.y,165,.35);
-                this.addFloatingText(m.x,m.y-44,'引力坍缩','#c9abff',1.12);
-                this.applyDamageToMonster(m,Math.round(z.dps*.9),false,'chaos',char,true);
-              }
+              if(z.element==='cold')m.wet=3;
               if (z.element === 'cold' && m.tier !== 'boss' && Math.random() < 0.35) m.frozenTimer = 1.1;
               if (z.rune === 'ar_bz_r3') m.slowUntil = this.totalTime + 1.5;
               this.applyDamageToMonster(m, Math.round(z.dps * tick * (1 + this.stats.rawMap.incDot / 100)),
@@ -3527,7 +3526,7 @@ export class DungeonCombatRuntime {
     const activeBoss = this.monsters.find((m) => m.tier === 'boss' && m.hp > 0 && Math.hypot(m.x - this.playerX, m.y - this.playerY) < 520);
     const bossBar = activeBoss
       ? {
-          name: activeBoss.name,
+          name: activeBoss.name,stagger:activeBoss.stagger??0,broken:activeBoss.brokenFor??0,
           hp: Math.max(0, Math.round(activeBoss.hp)),
           maxHp: activeBoss.maxHp,
           affixes: activeBoss.affixes.map((a) => ELITE_AFFIXES[a].name)

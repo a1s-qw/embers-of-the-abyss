@@ -1,3 +1,6 @@
+import {BellBook} from './components/BellBook';
+import {groveMap,record,finale} from './engine/chronicle';
+import {active as currentHero} from './engine/contracts';
 import {bootState,desktop,checkpoint,save} from './engine/desktop';
 import {preferences,updatePreferences} from './engine/preferences';
 import {monitor,GameClock,STEP,rasterScale} from './engine/performance';
@@ -41,6 +44,7 @@ import { hasEnigma } from './engine/statsCalc';
 
 type ActiveModal =
   | null
+  | { type:'book'; start:'story'|'school'|'workshop'|'moves' }
   | { type:'board'; start:'任务'|'主城商城'|'召唤祭坛'|'远征' }
   | { type: 'survey' | 'settings' }
   | { type: 'inventory' }
@@ -146,7 +150,7 @@ export const App: React.FC = () => {
     if (runtimeRef.current) {
       const ch = account.characters.find((c) => c.id === account.activeCharId) ?? account.characters[0];
       const old=priorStats.current;
-      if(!old||old.id!==ch.id||old.level!==ch.level||old.equipment!==ch.equipment||
+      if(!old||old.id!==ch.id||old.school!==ch.school||old.level!==ch.level||old.equipment!==ch.equipment||
          old.allocatedPassives!==ch.allocatedPassives||old.skillLevels!==ch.skillLevels||
          old.allocatedStr!==ch.allocatedStr||old.allocatedInt!==ch.allocatedInt||old.allocatedDex!==ch.allocatedDex||
          old.ascendancy!==ch.ascendancy||old.hotbar!==ch.hotbar||old.selectedSkillRunes!==ch.selectedSkillRunes){
@@ -260,6 +264,7 @@ export const App: React.FC = () => {
       previous.keysDown.forEach((key) => nextRt.keysDown.add(key));
       previous.imeKeyTimers.forEach((timer, key) => nextRt.imeKeyTimers.set(key, timer));
     }
+    nextRt.openBook=()=>setModal({type:'book',start:'workshop'});
     runtimeRef.current = nextRt;
   };
 
@@ -374,6 +379,12 @@ export const App: React.FC = () => {
         setModal((m) => (m ? null : m));
         return;
       }
+      if(e.code==='KeyL'||e.code==='KeyU'){
+        e.preventDefault();
+        const start=e.code==='KeyL'?'story':'school';
+        setModal(m=>m?.type==='book'&&m.start===start?null:{type:'book',start});
+        return;
+      }
       if (actionCode==='KeyJ'){
         e.preventDefault();
         setModal(m=>m?.type==='board'?null:{type:'board',start:'任务'});
@@ -415,6 +426,12 @@ export const App: React.FC = () => {
       const curAcc = accountRef.current;
       const curChar = curAcc.characters.find((c) => c.id === curAcc.activeCharId) ?? curAcc.characters[0];
       if (curChar.dead) return;
+      if(e.code==='KeyG'){
+        e.preventDefault();rt.startArt(curChar);return;
+      }
+      if(e.code==='KeyY'){
+        e.preventDefault();rt.parry(curChar);return;
+      }
       if (actionCode === 'Space') {
         e.preventDefault();
         rt.triggerDash();
@@ -426,7 +443,7 @@ export const App: React.FC = () => {
         rt.useFlask('mp');
       } else if (actionCode === 'KeyE') {
         e.preventDefault();
-        if (!rt.interactNearestProp(curChar)) rt.pickupNearest();
+        if (!rt.executeBoss(curChar)&&!rt.interactNearestProp(curChar)) rt.pickupNearest();
       } else if (['Digit1', 'Digit2', 'Digit3', 'Digit4'].includes(actionCode)) {
         e.preventDefault();
         const slotIdx = Number(actionCode.replace('Digit', '')) + 1; // Digit1 -> slot 2, Digit4 -> slot 5
@@ -441,6 +458,7 @@ export const App: React.FC = () => {
     const handleKeyUp = (e: KeyboardEvent) => {
       const rt = runtimeRef.current;
       if (!rt) return;
+      if(e.code==='KeyG'&&!modalRef.current)rt.releaseArt(currentHero(accountRef.current));
       rt.releaseKeyEvent(e);
       if (resolveActionCode(e) === 'KeyZ') rt.revealLoot = false;
       if (resolveActionCode(e) === 'KeyX') {
@@ -665,7 +683,7 @@ export const App: React.FC = () => {
           <header className="title-header">
             <h1>深渊余烬：像素刷宝录</h1>
             <div className="title-subtitle">
-              EMBERS OF THE ABYSS　/　4.2 {desktop?'桌面版':'网页版'} · 深渊远征 · 三大职业升华 × 36技能108符文 × 124分阶词缀与30符文之语 × 百级异界终局
+              EMBERS OF THE ABYSS　/　5.2 {desktop?'桌面版':'网页版'} · 遗忘之钟　第一章「不存在的少女」 · L 主线　U 流派　G 战技
             </div>
           </header>
 
@@ -1018,6 +1036,8 @@ export const App: React.FC = () => {
               {runtimeRef.current?.map.expedition==='world'&&[15,40,70].map(n=><i key={n} style={{position:'absolute',left:n+'%',top:0,bottom:0,width:2,background:'#ffdf9a',boxShadow:'0 0 4px #201010',zIndex:1}}/>)}
               <div className="boss-hp-fill" style={{ width: `${(hud.bossBar.hp / Math.max(1, hud.bossBar.maxHp)) * 100}%` }} />
             </div>
+            <div className="bell-break"><span>{hud.bossBar.broken>0?'靠近按 E 处决 · '+hud.bossBar.broken.toFixed(1)+' 秒':'破防 '+hud.bossBar.stagger+' / 100'}</span>
+              <progress max={100} value={hud.bossBar.broken>0?100:hud.bossBar.stagger}/></div>
             {hud.bossBar.affixes.length > 0 && (
               <div style={{ fontSize: '0.73rem', color: '#e2c2ff', marginTop: 3, textAlign: 'center' }}>
                 {hud.bossBar.affixes.join(' · ')}
@@ -1113,7 +1133,7 @@ export const App: React.FC = () => {
         </div>
       </div>
 
-      {runtimeRef.current && !modal && <Journey rt={runtimeRef.current} char={activeChar} open={()=>setModal({type:'survey'})} />}
+      {runtimeRef.current && !modal && <Journey rt={runtimeRef.current} char={activeChar} book={start=>setModal({type:'book',start})} open={()=>setModal({type:'survey'})} />}
       {/* HOVERED GROUND LOOT COMPARISON POPUP */}
       {hud?.hoveredLoot?.equip && !modal && (
         <FloatingItem key={hud.hoveredLoot.id} item={hud.hoveredLoot.equip} char={activeChar} difficulty={currentDiff}
@@ -1237,6 +1257,24 @@ export const App: React.FC = () => {
         </div>
       </div>
 
+      {runtimeRef.current && modal?.type==='book' &&
+        <BellBook key={modal.start} rt={runtimeRef.current} account={account} start={modal.start}
+          close={()=>setModal(null)} altar={()=>setModal({type:'board',start:'召唤祭坛'})}
+          apply={fn=>{
+            const before=accountRef.current;
+            if(!runtimeRef.current?.map.isTown||before.activeCharId!==activeChar.id)return false;
+            const next=fn(before);
+            if(before===next)return false;
+            mutateAccount(()=>next);
+            return true;
+          }}
+          travel={town=>{
+            const rt=runtimeRef.current,hero=currentHero(accountRef.current),b=record(hero);
+            if(!rt||hero.dead||!canLeave())return;
+            if(!town&&(!rt.map.isTown||b.scene<0||b.scene===finale||b.scene===5&&!b.vow))return;
+            loadMapIntoRuntime(town?generateTownMap(rt.map.difficulty):groveMap(hero,rt.map.difficulty),hero);
+            setModal(null);
+          }}/>}
       {runtimeRef.current && modal?.type === 'survey' &&
         <Survey rt={runtimeRef.current} close={()=>setModal(null)} paint={drawMinimap} />}
       {runtimeRef.current && modal?.type === 'settings' &&

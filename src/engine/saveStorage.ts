@@ -119,6 +119,10 @@ export function readAccount(parsed: AccountSaveState): AccountSaveState | null {
         !Array.isArray(c.hotbar) || c.hotbar.length !== 6 || !c.skillLevels || !c.selectedSkillRunes ||
         !Array.isArray(c.allocatedPassives) || !c.unlockedFloorByDiff || !Array.isArray(c.socketablesBag) ||
         !c.equipment || !Array.isArray(c.inventory)) return null;
+    const b=c.bell;
+    if(b&&(!Number.isInteger(b.scene)||b.scene< -1||b.scene>8||!Number.isInteger(b.step)||b.step<0||b.step>4||
+        !Number.isInteger(b.memories)||b.memories<0||b.memories>127||(b.vow!==undefined&&!['fire','mercy'].includes(b.vow))||
+        b.hunts!==undefined&&(!Number.isSafeInteger(b.hunts)||b.hunts<0)))return null;
     c.inventory = c.inventory.map(normalize);
     if (c.uncollected) c.uncollected = c.uncollected.map(normalize);
     if (c.sigils && !['ember','frost','thorn'].every(k=>Number.isSafeInteger(c.sigils?.[k as keyof typeof c.sigils]) && c.sigils![k as keyof typeof c.sigils]>=0)) return null;

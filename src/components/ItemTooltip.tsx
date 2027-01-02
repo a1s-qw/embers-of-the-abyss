@@ -1,3 +1,5 @@
+import {compareFit} from '../engine/fitting';
+import {schoolOf} from '../engine/schools';
 import { category, styles } from '../engine/weapons';
 import React from 'react';
 import { formatStatLine, ITEM_SETS } from '../data/affixesAndLoot';
@@ -37,6 +39,7 @@ interface Props {
 export const ItemTooltip: React.FC<Props> = ({ item, char, difficulty, isEquipped, onToggleLockAffix }) => {
   if (item.corrupted || item.rarity === 'runeword') onToggleLockAffix = undefined;
   const rMeta = RARITY_LABELS[item.rarity];
+  const fitting=React.useMemo(()=>isEquipped?undefined:compareFit(char,item,difficulty),[char,item,isEquipped,difficulty]);
   const temperMult = 1 + item.temperLevel * 0.07;
   const delta = !isEquipped && !item.isMapStone ? compareEquipDelta(char, difficulty, item) : null;
   const setDef = item.setId ? ITEM_SETS.find((s) => s.id === item.setId) : null;
@@ -60,6 +63,10 @@ export const ItemTooltip: React.FC<Props> = ({ item, char, difficulty, isEquippe
         </div>
       </div>
 
+      {fitting&&<div className="bell-compare">{schoolOf(char)?.name} · 穿戴后进度 {fitting.score}%（{fitting.delta>0?'+':''}{fitting.delta} 个百分点）
+        <br/>{fitting.changes.length?fitting.changes.join('　'):'未改变流派目标'}
+        {fitting.delta>0&&fitting.dps<0&&<div>补足流派目标，但面板秒伤会降低。</div>}
+      </div>}
       {item.slot==='mainHand' && category(item) && <div style={{color:styles[category(item)!].color}}>
         基础攻击 · {styles[category(item)!].attack} ｜ {styles[category(item)!].desc}
       </div>}

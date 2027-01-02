@@ -18,10 +18,10 @@ export function fit(c:CharacterSave,s:School,d:DifficultyId){
   const rows=[
     row('主手 · '+baseFor(s).name+' 同类',Number(category(c.equipment.mainHand)===s.hand),1,'营地商城 · 武器架'),
     row(skill.name,Number(learned),1,'Lv.'+skill.unlockCharLvl+' 后按 K 装入快捷栏'),
-    row(s.ring,Number(owns),1,'主线首战后在营地用 15 粉尘铸造'),
+    row(s.ring,Number(owns),1,'主线首战后在营地用 15 魔尘铸造'),
     row(STAT_LABELS[s.focus].label,stats.rawMap[s.focus],s.need,'主线戒指、装备词缀、天赋'),
     row(STAT_LABELS[s.support].label,stats.rawMap[s.support],s.cap,'装备词缀或小满的改造工坊'),
-    row('契印套装 · '+set.name,pieces,2,'任务 J → 召唤祭坛 · '+set.material+' ×3 + 粉尘 ×20')
+    row('契印套装 · '+set.name,pieces,2,'任务 J → 召唤祭坛 · '+set.material+' ×3 + 魔尘 ×20')
   ];
   const score=Math.round(rows.reduce((sum,x)=>sum+Math.max(0,Math.min(1,x.n/x.goal)),0)*100/rows.length);
   return {score,rows,stats,ready:!!resonance(m),set};

@@ -87,3 +87,10 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
 LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## 5.2 · Greywood
+
+Kenney, Tiny Town (CC0 1.0), natural scenery and houses, recolored at runtime.
+https://kenney.nl/assets/tiny-town
+Source tile sheet public/assets/embers/grove.png, Git blob 1655d1dfc918dbd450b192d95d8831b6f6155d89
+https://github.com/Two-Weeks-Team/openClawWorld/blob/main/packages/client/public/assets/kenney/tiles/tinytown_tilemap.png
