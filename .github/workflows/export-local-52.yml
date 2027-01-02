@@ -1,27 +1,27 @@
-name: Export main for local sync
+name: Verify Windows dependencies for offline local build
 on:
   push:
     branches: [codex/sync-client-52-862816a]
 permissions:
   contents: read
 jobs:
-  source:
-    runs-on: ubuntu-latest
+  dependencies:
+    runs-on: windows-latest
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
-          fetch-depth: 0
+          ref: 862816acfa424e9f8629256368e81dd5f17c2219
           persist-credentials: false
-      - run: |
-          test "$(git rev-parse HEAD)" = "862816acfa424e9f8629256368e81dd5f17c2219"
-          git bundle create Embers.bundle refs/heads/main
-          git bundle verify Embers.bundle
-          git bundle list-heads Embers.bundle
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - run: tar.exe -czf dependencies.tgz node_modules
       - uses: actions/upload-artifact@v4
         with:
-          name: source-52
-          path: Embers.bundle
+          name: dependencies-52
+          path: dependencies.tgz
           retention-days: 1
           compression-level: 0
