@@ -6,7 +6,7 @@ const path = require('node:path');
 const ts = require('typescript');
 const outDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'embers-test-'));
 after(() => fs.rmSync(outDir, { recursive: true, force: true }));
-const roots = ['combatEngine', 'saveStorage'].map(f => 'src/engine/' + f + '.ts');
+const roots = ['combatEngine', 'saveStorage', 'fitting'].map(f => 'src/engine/' + f + '.ts');
 const program = ts.createProgram(roots, {
   target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, outDir,
   strict: true, resolveJsonModule: true, skipLibCheck: true, types: [], noEmitOnError: true
@@ -977,4 +977,137 @@ test('Two simulated hours of updates, projectile and particle recycling',{skip:!
   console.log('SOAK simulated seconds',rt.totalTime,'heap MB at 5/30/60/90/120 min',mb);
   assert.ok(Math.abs(rt.totalTime-7200)<.01);
   if(global.gc)assert.ok(mb.at(-1)-mb[0]<16);
+});
+
+const story=mod('engine/chronicle'), schools=mod('engine/schools'), plans=mod('engine/fitting');
+test('Chapter I: legacy save, every clearing, puzzle reset, defense, seven bosses, home, replay and independent progress',()=>{
+  let a=createDefaultAccountState();
+  a.characters.push(createNewCharacter('同行','arcanist'));
+  const hero=()=>guild.active(a);
+  const save=()=>{a=importSaveCode(exportSaveCode(a));assert.ok(a)};
+  save();
+  assert.equal(story.record(hero()).scene,-1);
+  a=story.storyChange(a,'read');
+  const enter=(map)=>new DungeonCombatRuntime(map,hero(),{onMutateAccount(fn){a=fn(a)},onOpenNpcPanel(){},onRequestFloorChange(){}});
+  for(let i=0;i<story.finale;i++){
+    if(i===5){
+      assert.throws(()=>story.groveMap(hero(),'normal'));
+      a=story.storyChange(a,'mercy');
+      assert.equal(story.storyChange(a,'fire'),a);
+    }
+    const map=story.groveMap(hero(),'normal',i+34);
+    assert.equal(map.grove,i);
+    const rt=enter(map);
+    assert.ok(!rt.monsters.includes(rt.chapter.boss));
+    const pos={x:map.spawnX,y:map.spawnY};
+    for(const p of [...map.props,rt.chapter.boss])assert.ok(chartRoute(map,pos,p).length>0,'unreachable '+i+' '+p.id);
+    const touch=id=>{
+      const p=map.props.find(v=>v.id===id);
+      rt.playerX=p.x;rt.playerY=p.y;
+      assert.ok(rt.interactNearestProp(hero(),id),'touch '+id);
+    };
+    touch('memory');
+    if(i===3){touch('bell-0');touch('bell-3');assert.equal(hero().bell.step,0)}
+    for(let j=0;j<4;j++){
+      touch('bell-'+j);
+      if(rt.chapter.hold){
+        for(let k=0;k<105;k++){
+          rt.monsters.length=0;
+          rt.chapter.tick(.1,hero());
+        }
+      }
+      for(const m of [...rt.chapter.sentries])rt.handleMonsterDeath(m,hero());
+      assert.equal(hero().bell.step,j+1);
+      save();
+      const back=enter(story.groveMap(hero(),'normal',123));
+      assert.equal(back.map.props.filter(p=>p.opened).length,j+1);
+      assert.equal(back.monsters.includes(back.chapter.boss),j===3);
+    }
+    const boss=rt.chapter.boss;
+    assert.ok(rt.monsters.includes(boss));
+    if(i===6){
+      assert.equal(rt.hpFlasks,8);
+      boss.hp=boss.maxHp*.66;rt.chapter.tick(.1,hero());assert.equal(rt.chapter.phase,2);
+      boss.hp=boss.maxHp*.29;rt.chapter.tick(.1,hero());assert.equal(rt.chapter.phase,3);
+    }
+    rt.handleMonsterDeath(boss,hero());
+    assert.equal(hero().bell.scene,i+1);
+    const old=hero().gold;rt.handleMonsterDeath(boss,hero());assert.equal(hero().gold,old);
+    save();
+  }
+  assert.equal(hero().bell.memories,127);
+  assert.equal(a.characters[1].bell,undefined);
+  a=story.storyChange(a,'home');
+  assert.equal(story.storyChange(a,'home'),a);
+  assert.equal(hero().bell.scene,8);
+  assert.ok(enter(generateTownMap('normal')).map.props.find(p=>p.id==='workshop'));
+  const replay=enter(story.groveMap(hero(),'normal'));
+  assert.equal(replay.chapter.replay,true);
+  const point=hero().passivePoints;replay.handleMonsterDeath(replay.chapter.boss,hero());
+  assert.equal(hero().passivePoints,point);
+  assert.equal(hero().bell.hunts,2);
+  assert.equal(hero().unlockedFloorByDiff.normal,1);
+});
+test('All twelve schools need a real hand and core or forged ring, item score uses actual replacement and forge respects locks',()=>{
+  assert.equal(schools.paths.length,12);
+  for(const s of schools.paths){
+    let a=createDefaultAccountState();
+    const c=createNewCharacter('构筑',s.job);
+    c.bell={scene:8,memories:0,step:0};c.equipment={};
+    c.gold=3000;a.characters=[c];a.activeCharId=c.id;a.currencies.dust=200;
+    a=plans.bindSchool(a,s.id,true);
+    assert.equal(schools.resonance(guild.active(a)),undefined);
+    a=guild.shop(a,plans.baseFor(s).id,true);
+    const h=guild.active(a);
+    h.equipment.mainHand=h.inventory.shift();
+    a=plans.forge(a,true);
+    const hero=guild.active(a),ring=hero.inventory[0];
+    assert.equal(ring.uniqueId,'bell_'+s.id);
+    assert.ok(plans.compareFit(hero,ring,'normal').delta>0);
+    assert.equal(plans.forge(a,true,ring.uid),a);
+    hero.equipment.ringLeft=hero.inventory.shift();
+    assert.equal(schools.resonance(hero)?.id,s.id);
+    assert.equal(new DungeonCombatRuntime(generateTownMap('normal'),hero,{onMutateAccount(){},onOpenNpcPanel(){},onRequestFloorChange(){}}).attuned,s.id);
+    a=guild.shop(a,'oh_sh1',true);
+    const uid=guild.active(a).inventory[0].uid;
+    a=plans.forge(a,true,uid);
+    assert.equal(guild.active(a).inventory[0].implicit.stat,s.support);
+    assert.equal(plans.forge(a,true,uid),a);
+    assert.ok(importSaveCode(exportSaveCode(a)));
+  }
+});
+test('Telegraphed dodge, counter, break window, execution range and active block',()=>{
+  const {rt,c,target:m}=setup();
+  m.tier='boss';m.telegraph={kind:'slam',timer:.1,maxTimer:1,x:rt.playerX,y:rt.playerY,radius:90};
+  rt.triggerDash();assert.ok(rt.retaliation>0&&rt.dashCd<2);
+  rt.applyDamageToMonster(m,10,false,'physical',c);
+  assert.equal(rt.retaliation,0);assert.equal(m.stagger,38);
+  for(let j=0;j<3;j++)rt.applyDamageToMonster(m,10,false,'physical',c,false,undefined,'art_sword');
+  assert.equal(m.brokenFor,3);assert.equal(m.telegraph,undefined);
+  m.x+=200;assert.equal(rt.executeBoss(c),false);m.x-=200;
+  assert.equal(rt.executeBoss(c),true);assert.equal(rt.executeBoss(c),false);
+  rt.iframeTimer=0;c.equipment.offHand=generateEquipment({forceBaseId:'oh_sh1',forceSlot:'offHand',forceRarity:'common',classId:c.classId,iLvl:1,magicFind:0});
+  const hp=rt.hp,enemy=m.hp;rt.parry(c);rt.damagePlayer(50,'physical',c,m);
+  assert.equal(hp,rt.hp);assert.ok(m.hp<enemy);
+});
+test('Seven reactions consume their setup, hit neighbors and never chain recursively',()=>{
+  for(const [buff,skill,e,w] of [['frozenTimer','art_sword','fire','sw_1'],['mark','sr_pierce','physical','bw_1'],['wet','ar_chain_lightning','lightning','st_1'],['poisonTimer','art_bow','fire','bw_1'],['burnTime','vg_whirlwind','physical','sw_1'],['bleedTimer','vg_cleave','physical','sc_1'],['gravity','ar_meteor','fire','st_1']]){
+    const {rt,c,target:m}=setup();
+    c.equipment.mainHand=gear(w);m[buff]=3;
+    const other={...m,x:m.x+20,id:'other'};rt.monsters.push(other);
+    rt.applyDamageToMonster(m,100,false,e,c,false,undefined,skill);
+    assert.ok(other.hp<other.maxHp,buff);assert.equal(m[buff],0,buff);
+  }
+});
+test('All seven weapon arts and three different AI decisions execute',()=>{
+  for(const id of Object.keys(guild.armory)){
+    const {rt,c,target}=setup();c.equipment.mainHand=gear(id);
+    rt.startArt(c);rt.tickArt(.9,c);rt.releaseArt(c);
+    assert.ok(rt.techniqueCd>0&& (target.hp<target.maxHp||rt.projectiles.length),id);
+  }
+  const {rt,c,target:m}=setup();
+  const ally={...m,x:m.x+24,hp:50,maxHp:100,id:'ally',tactic:1};rt.monsters.push(ally);
+  m.tactic=2;rt.steer(m,.1,44,-44,0,true,50,c);assert.ok(ally.hp>50);
+  m.tactic=0;m.think=m.actionAt=0;rt.steer(m,.1,44,-44,0,true,50,c);assert.ok(m.brace>0);
+  m.tactic=3;m.think=m.actionAt=0;rt.steer(m,.1,44,-44,0,true,50,c);assert.ok(m.windup);
 });
