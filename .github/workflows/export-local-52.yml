@@ -1,0 +1,27 @@
+name: Export main for local sync
+on:
+  push:
+    branches: [codex/sync-client-52-862816a]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          test "$(git rev-parse HEAD)" = "862816acfa424e9f8629256368e81dd5f17c2219"
+          git bundle create Embers.bundle refs/heads/main
+          git bundle verify Embers.bundle
+          git bundle list-heads Embers.bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-52
+          path: Embers.bundle
+          retention-days: 1
+          compression-level: 0
